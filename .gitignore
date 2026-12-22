@@ -1,0 +1,7 @@
+/build/
+/dist/
+*.user
+*.user.*
+*.suo
+.vs/
+.DS_Store

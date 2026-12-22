@@ -1,0 +1,6 @@
+<RCC><qresource prefix="/">
+<file alias="sample0.png">../web/sample0.png</file>
+<file alias="sample1.png">../web/sample1.png</file>
+<file alias="sample2.png">../web/sample2.png</file>
+<file alias="icon.ico">../web/icon.ico</file>
+</qresource></RCC>
