@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VisionLab · 工业算法工具箱</title>
+<link rel="icon" href="icon.ico"><link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <strong><img src="icon.ico" width="34" alt="">VisionLab</strong>
+  <nav><button class="on" data-i="scan">视觉调试</button><button data-i="wave">声学分析</button><button data-i="flow">SOP 校验</button></nav>
+  <div class="local"><b></b> 本地处理</div>
+  <button id="help" class="square" data-i="help" title="使用说明"></button>
+</header>
+<main id="vision">
+ <section id="desk">
+  <div class="toolbar line">
+   <button id="upload" class="primary" data-i="open">导入图片</button>
+   <input hidden type="file" multiple id="files" accept="image/png,image/jpeg,image/bmp,image/webp">
+   <span class="name" id="filename"></span>
+   <div class="spacer"></div>
+   <button data-i="minus" class="square" id="out" title="缩小"></button>
+   <span class="mono" id="zoom">100%</span>
+   <button data-i="plus" class="square" id="in" title="放大"></button>
+   <button data-i="fit" class="square" id="fit" title="适应窗口"></button>
+   <button id="save" data-i="save">导出图片</button>
+  </div>
+  <div class="pair">
+   <article>
+    <div class="line cap"><h3 data-i="picture">原始图像</h3><small id="size"></small></div>
+    <div class="stage"><canvas id="original"></canvas></div>
+   </article>
+   <article>
+    <div class="line cap"><h3 data-i="layers">处理结果</h3><select id="view" aria-label="结果显示模式"></select></div>
+    <div class="stage"><canvas id="result"></canvas></div>
+   </article>
+  </div>
+  <div class="line readout">
+   <i id="swatch"></i><span id="xy">X —　Y —</span><span>RGB <em id="rgb">—　—　—</em></span><span>HSV <em id="hsv">—　—　—</em></span>
+   <div class="spacer"></div><span>掩码占比 <em id="coverage"></em></span><span id="time"></span>
+  </div>
+  <div class="tray">
+   <div class="line"><h3 data-i="stack">图像列表 <small id="total"></small></h3><small>支持拖入多张图片</small></div>
+   <div class="line" id="thumbs"></div>
+  </div>
+ </section>
+ <aside>
+  <div class="line head"><h2 data-i="sliders">调试参数</h2><button class="plain" id="reset" data-i="reset">重置</button></div>
+  <div class="params">
+  <div class="line"><h3>颜色分割</h3><button class="plain" id="pick" data-i="pick" title="在原图中选取目标颜色">取色设阈值</button></div>
+  <div class="tabs" id="spaces"><button class="on">HSV</button><button>RGB</button><button>灰度</button></div>
+  <div id="ranges"></div>
+  <hr>
+  <h3>形态学处理</h3>
+  <label>运算类型<select id="op"><option>不处理</option><option>腐蚀</option><option>膨胀</option><option>开运算</option><option>闭运算</option><option>形态学梯度</option><option>顶帽</option><option>黑帽</option></select></label>
+  <label>矩形核大小<select id="kernel"></select></label>
+  <label>迭代次数<input type="range" min="1" max="5" value="1" id="iterations"><output id="count">1</output></label>
+  <div id="overlay" hidden><hr><h3>彩色叠加</h3>
+  <label>掩码颜色<input type="color" value="#35dec1" id="color"></label>
+  <label>不透明度<input type="range" min="0" max="100" value="55" id="opacity"><output id="alpha">55%</output></label></div>
+  </div>
+  <div class="actions"><button id="code" data-i="code">生成 OpenCV 代码</button></div>
+ </aside>
+</main>
+<main hidden id="audio" class="tool">
+ <div class="line"><h2 data-i="wave">声学分析</h2><button class="primary" data-i="open" id="sound">导入 WAV</button><input id="wav" hidden type="file" accept=".wav"></div>
+ <div class="box">
+  <div class="line"><h3 id="track">合成示例 · 1000 Hz + 2400 Hz</h3><label>FFT 点数<select id="points"><option>512</option><option>1024</option><option>2048</option><option selected>4096</option><option>8192</option></select></label></div>
+  <p class="mono" id="summary"></p>
+  <h3>当前窗口波形 · 第一通道</h3><canvas id="wave"></canvas>
+  <h3>幅度谱 · Hann 窗 <small id="scale"></small></h3><canvas id="freq"></canvas>
+  <label>分析窗口位置<input type="range" min="0" max="100" value="0" id="position"></label>
+ </div>
+</main>
+<main id="sop" class="tool" hidden>
+ <div class="line"><h2 data-i="flow">SOP 步骤校验</h2><button id="sync" data-i="reset">恢复示例</button></div>
+ <p>对比标准流程和实测事件。每行一个步骤，也可用逗号或空格分隔。相同名称按出现顺序匹配。</p>
+ <div class="pair">
+ <div class="box"><h3>标准步骤</h3><textarea id="standard" aria-label="标准步骤">上料
+定位
+锁付
+复检
+下料</textarea></div>
+ <div class="box"><h3>实测步骤</h3><textarea id="actual" aria-label="实测步骤">上料
+锁付
+定位
+锁付
+下料</textarea></div>
+ </div><div class="box"><h3 id="verdict"></h3><pre id="errors"></pre></div>
+</main>
+<dialog><div class="line"><h2 id="title"></h2><button class="square" id="close" data-i="close" title="关闭"></button></div><pre id="body"></pre><button id="copy" class="primary" data-i="code">复制代码</button></dialog>
+<div id="toast" role="status" hidden></div>
+<script src="core.js"></script><script src="app.js"></script>
+</body></html>

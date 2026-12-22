@@ -1,0 +1,29 @@
+<!doctype html><html><head><meta charset="utf-8"><title>VisionLab smoke</title></head>
+<body><output id="status">PENDING</output><iframe id="app" width="1350" height="800" src="../web/index.html"></iframe>
+<script>
+const statusEl=document.querySelector('#status')
+window.onerror=m=>statusEl.textContent='ERROR '+m
+document.querySelector('iframe').onload=async function(){
+ try{
+ const w=this.contentWindow,d=w.document,$=id=>d.getElementById(id),buttons=d.querySelectorAll('nav button')
+ const assert=(ok,key)=>{if(!ok)throw Error(key)}
+ const wait=ms=>new Promise(r=>setTimeout(r,ms))
+ for(let i=0;i<60&&!$('original').width;i++)await wait(50)
+ await wait(350)
+ w.processImage()
+ const pixels=$('result').getContext('2d').getImageData(0,0,960,780).data
+ let count=0;for(let j=0;j<pixels.length;j+=4)count+=pixels[j]/255
+ assert(count===165803,'HSV count '+count)
+ $('op').selectedIndex=4;w.processImage();$('code').click()
+ assert($('body').textContent.includes('MORPH_CLOSE'),'code');$('close').click()
+ for(const b of d.querySelectorAll('#spaces button')){b.click();w.processImage()}
+ $('reset').click();$('pick').click();w.pixel(160,270,true);w.processImage()
+ $('view').selectedIndex=2;w.processImage();assert(!$('overlay').hidden,'overlay')
+ buttons[1].click();assert($('summary').textContent.includes('1000.00 Hz'),'fft')
+ buttons[2].click();assert($('errors').textContent.includes('漏步'),'sop')
+ $('actual').value=$('standard').value;w.check();assert($('errors').hidden,'sop pass')
+ buttons[0].click();$('reset').click();w.processImage()
+ statusEl.textContent='PASS '+count+' pixels'
+ }catch(e){statusEl.textContent='FAIL '+e}
+}
+</script></body></html>
