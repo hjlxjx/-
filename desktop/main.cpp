@@ -175,7 +175,7 @@ struct Lab:QWidget{
         connect(space,qOverload<int>(&QComboBox::currentIndexChanged),this,[this]{preset(false);});
         for(auto c:{view,op,kernel})connect(c,qOverload<int>(&QComboBox::currentIndexChanged),this,[this]{refresh();});
         for(auto n:{opacity,iterations})connect(n,qOverload<int>(&QSpinBox::valueChanged),this,[this]{refresh();});
-        soundPage();sopPage();loadImage();
+        soundPage();loadImage();
     }
     void addImages(QStringList paths){
         int idx=files->count();
@@ -265,26 +265,6 @@ struct Lab:QWidget{
         connect(pos,&QSlider::valueChanged,page,updateFFT);
         connect(n,qOverload<int>(&QComboBox::currentIndexChanged),page,updateFFT);updateFFT();
     }
-    void sopPage(){
-        auto page=new QWidget;tabs->addTab(page,"  SOP 校验  ");
-        auto box=new QVBoxLayout(page);
-        box->addWidget(new QLabel("对比标准工序和已识别的事件序列，使用逗号、空格或换行分隔步骤。"));
-        auto fields=new QHBoxLayout;box->addLayout(fields);
-        auto reference=new QPlainTextEdit("上料\n定位\n锁付\n复检\n下料");
-        auto actual=new QPlainTextEdit("上料\n锁付\n定位\n锁付\n下料");
-        for(auto t:{reference,actual}){
-            auto col=new QVBoxLayout;fields->addLayout(col,1);
-            col->addWidget(new QLabel(t==reference?"标准步骤":"实测步骤"));col->addWidget(t);
-        }
-        auto result=new QPlainTextEdit;result->setReadOnly(true);
-        auto check=[=]{
-            auto issues=audit(steps(reference->toPlainText()),steps(actual->toPlainText()));
-            result->setPlainText(issues.empty()?"通过 · 步骤与顺序一致":issues.join("\n"));
-        };
-        box->addWidget(button("校验步骤",check));box->addWidget(result);
-        for(auto t:{reference,actual})connect(t,&QPlainTextEdit::textChanged,page,check);
-        check();
-    }
 };
 int main(int argc,char** argv){
     QApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
@@ -296,7 +276,7 @@ int main(int argc,char** argv){
         QTabWidget::pane,QScrollArea{border:1px solid #2d3c4f}
         QTabBar::tab{border:none;padding:12px 20px;color:#9eacc0}
         QTabBar::tab:selected{color:#50e4c6;border-bottom:2px solid #50e4c6}
-        QPushButton,QComboBox,QSpinBox,QPlainTextEdit{border:1px solid #38495e;border-radius:5px;background:#202e3e;padding:7px}
+        QPushButton,QComboBox,QSpinBox{border:1px solid #38495e;border-radius:5px;background:#202e3e;padding:7px}
         QPushButton:hover,QPushButton:checked{border-color:#48d8bc;color:#48d8bc}
         QPushButton#primary{background:#4ddfc1;color:#0b211e;font-weight:bold}
         QSlider::groove:horizontal{background:#36455a;height:4px}
@@ -312,7 +292,7 @@ int main(int argc,char** argv){
         if(!snippet(w.p).contains("MORPH_CLOSE"))return 3;
         w.space->setCurrentIndex(1);w.space->setCurrentIndex(2);w.view->setCurrentIndex(3);
         if(w.right->img.pixelColor(0,0).red()!=w.src.at<uchar>(0,0))return 4;
-        if(audit(steps("a b c d"),steps("c a a")).size()!=4||audit(steps("a b a"),steps("a b a")).size())return 5;
+        if(w.tabs->count()!=2||w.tabs->tabText(1).trimmed()!="声学分析")return 5;
         double peak,rms;w.audio.fft(0,4096,peak,rms);if(fabs(peak-1000)>.1)return 6;
         w.files->setCurrentIndex(1);w.files->setCurrentIndex(0);
         w.show();app.processEvents();

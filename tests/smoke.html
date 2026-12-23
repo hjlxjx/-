@@ -20,8 +20,7 @@ document.querySelector('iframe').onload=async function(){
  $('reset').click();$('pick').click();w.pixel(160,270,true);w.processImage()
  $('view').selectedIndex=2;w.processImage();assert(!$('overlay').hidden,'overlay')
  buttons[1].click();assert($('summary').textContent.includes('1000.00 Hz'),'fft')
- buttons[2].click();assert($('errors').textContent.includes('漏步'),'sop')
- $('actual').value=$('standard').value;w.check();assert($('errors').hidden,'sop pass')
+ assert(buttons.length===2&&d.querySelectorAll('main').length===2,'two workspaces')
  buttons[0].click();$('reset').click();w.processImage()
  statusEl.textContent='PASS '+count+' pixels'
  }catch(e){statusEl.textContent='FAIL '+e}

@@ -90,24 +90,3 @@ struct Signal {
         return bins;
     }
 };
-inline QStringList steps(QString s){
-    return s.split(QRegularExpression("[,，、>→\\s]+"),QString::SkipEmptyParts);
-}
-// Match repeated step names by occurrence; compare order among matched steps.
-inline QStringList audit(QStringList spec,QStringList actual){
-    QStringList issues;QSet<int> used;int last=-1;
-    if(spec.empty())return {"请先输入标准步骤"};
-    for(int j=0;j<actual.size();j++){
-        int i=-1;
-        do{i=spec.indexOf(actual[j],i+1);}while(i>=0&&used.contains(i));
-        QString error;
-        if(i<0)error=spec.contains(actual[j])?"重复":"额外";
-        else{
-            if(i<last)error="乱序";
-            used.insert(i);last=qMax(last,i);
-        }
-        if(!error.isEmpty())issues<<QString("实测第 %1 步  ·  %2  ·  %3").arg(j+1).arg(error,actual[j]);
-    }
-    for(int i=0;i<spec.size();i++)if(!used.contains(i))issues<<QString("标准第 %1 步  ·  漏步  ·  %2").arg(i+1).arg(spec[i]);
-    return issues;
-}

@@ -52,20 +52,6 @@ function morph(m,w,h,op,k,n){
  for(let i=0;i<a.length;i++)a[i]-=b[i]
  return a
 }
-function audit(standard,actual){
- const split=s=>s.trim().split(/[,，、>→\s]+/).filter(Boolean)
- const spec=split(standard),seen=new Set(),errors=[]
- if(!spec.length)return ['请先输入标准步骤']
- let last=-1
- split(actual).forEach((name,j)=>{
-  const i=spec.findIndex((x,t)=>x===name&&!seen.has(t))
-  const reason=i<0?(spec.includes(name)?'重复':'额外'):i<last?'乱序':''
-  if(i>=0){seen.add(i);last=Math.max(i,last)}
-  if(reason)errors.push('实测第 '+(j+1)+' 步   ·   '+reason+'   ·   '+name)
- })
- spec.forEach((name,i)=>{if(!seen.has(i))errors.push('标准第 '+(i+1)+' 步   ·   漏步   ·   '+name)})
- return errors
-}
 function readWav(buf){
  const v=new DataView(buf),u=i=>v.getUint32(i,true),s=i=>v.getUint16(i,true)
  if(v.getUint32(0)!==0x52494646||v.getUint32(8)!==0x57415645)throw Error()
@@ -108,4 +94,4 @@ function spectrum(data,rate,n){
  }
  return {peak:peak*rate/n,bins,rms:Math.sqrt(sum/count)}
 }
-if(typeof module!=='undefined')module.exports={channels,threshold,morph,audit,readWav,spectrum}
+if(typeof module!=='undefined')module.exports={channels,threshold,morph,readWav,spectrum}

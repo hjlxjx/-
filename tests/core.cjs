@@ -1,7 +1,7 @@
 const {readFileSync,existsSync}=require('node:fs')
 const {inflateSync}=require('node:zlib')
 const assert=require('node:assert/strict')
-const {channels,threshold,morph,audit,readWav,spectrum}=require('../web/core.js')
+const {channels,threshold,morph,readWav,spectrum}=require('../web/core.js')
 // RGB/RGBA 8-bit, non-interlaced, only for the known test fixtures.
 function unpack(path){
  const bytes=readFileSync(path),w=bytes.readUInt32BE(16),h=bytes.readUInt32BE(20)
@@ -45,8 +45,6 @@ for(const n of [1,2,5]){
  const e=brute(m,n,false),d=brute(m,n,true),o=brute(e,n,true),c=brute(d,n,false)
  ;[m,e,d,o,c,d.map((x,i)=>x-e[i]),m.map((x,i)=>x-o[i]),c.map((x,i)=>x-m[i])].forEach((v,i)=>assert.deepEqual(morph(m,4,3,i,3,n),v))
 }
-assert.deepEqual(audit('A B A','A B A'),[])
-assert.equal(audit('A B C D','C B X B').length,5)
 const bytes=Buffer.alloc(44+8192)
 bytes.write('RIFF');bytes.writeUInt32LE(bytes.length-8,4);bytes.write('WAVEfmt ',8)
 bytes.writeUInt32LE(16,16);bytes.writeUInt16LE(1,20);bytes.writeUInt16LE(1,22)
@@ -56,4 +54,4 @@ for(let i=0;i<4096;i++)bytes.writeInt16LE(Math.round(16384*Math.sin(Math.PI*i/8)
 const {data,rate}=readWav(bytes.buffer),s=spectrum(data,rate,4096)
 assert.equal(s.peak,1000);assert(Math.abs(s.rms-.35355)<.0001)
 assert.throws(()=>readWav(bytes.buffer.slice(0,100)))
-console.log('PASS HSV, morphology, WAV, FFT, event sequences')
+console.log('PASS HSV, morphology, WAV, FFT')

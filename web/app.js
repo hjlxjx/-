@@ -3,7 +3,6 @@ const $=id=>document.getElementById(id), all=q=>Array.from(document.querySelecto
 const icons={
  scan:'M8 3H3v5M16 3h5v5M3 16v5h5M16 21h5v-5M3 12h18 M8 9l4-2 4 2M8 15l4 2 4-2',
  wave:'M2 12h2m2-6v12m4-15v18m4-14v10m4-8v6m3-3h1',
- flow:'M3 4h6v6H3z M15 14h6v6h-6z M12 7h5v4M7 13v4h5',
  help:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 5 2q-2 1-2 3M12 17h.01',
  open:'M2 18V5h7l2 3h9v3M2 19l3-8h17l-3 8z',
  fit:'M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5',
@@ -29,7 +28,6 @@ $('help').onclick=()=>modal('使用说明',[
  '视觉调试   /   拖入 PNG、JPG 或 BMP。示例会切换到对应预设，导入的图片共用当前参数。移动鼠标可查原图像素，点击「取色设阈值」后在原图点选颜色。',
  'H 采用 OpenCV 的 0–179 范围。其他通道均为 0–255。可拖动两端滑块或输入上下限。滚轮放大、拖动平移、双击复位。导出的是当前结果视图的原始分辨率 PNG。',
  '声学分析   /   导入 16 位 PCM WAV，分析第一通道。拖动窗口位置，查看当前片段的 RMS 和频谱。峰值频率取最大非直流频点。',
- 'SOP 校验   /   对比标准与实测步骤文本，支持重复工序。此处不做视频动作识别。',
  '文件只在本机处理，刷新页面后清除。'
 ].join('\n\n'))
 all('nav button').forEach((btn,i)=>btn.onclick=()=>{
@@ -267,12 +265,4 @@ function plot(){
 }
 $('points').onchange=$('position').oninput=plot
 window.onresize=()=>{if(!$('audio').hidden)plot();else if(rgba)transform()}
-function check(){
- const issues=audit($('standard').value,$('actual').value)
- $('verdict').textContent=issues.length?'发现 '+issues.length+' 项问题':'通过 · 步骤与顺序一致'
- $('verdict').style.color=issues.length?'#ffbc74':'#4ce1c1'
- $('errors').hidden=!issues.length;$('errors').textContent=issues.join('\n')
-}
-$('standard').oninput=$('actual').oninput=check
-$('sync').onclick=()=>{for(const id of ['standard','actual'])$(id).value=$(id).defaultValue;check()}
-check();thumbs();load(0)
+thumbs();load(0)
