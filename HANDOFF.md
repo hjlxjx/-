@@ -20,6 +20,8 @@
 - 多图批量模式对所有输入使用同一份模型，缩略图显示命中、未命中、异常。运行 node tests/batch.cjs 和 node tests/transport.mjs。桌面自检会额外生成 build/batch.png。重启旧预览服务后刷新网页，确保程序和网页都是同一版本。
 - 大模板保留至少约 20 像素短边的粗搜层，以减少有宽背景边缘的模板漏检。测时需区分图像准备、搜索、整批完成和网页实际点击到显示的耗时。
 
+- 桌面端安装包通过 `installer/build.ps1` 生成，使用按用户安装的中文 x64 MSI，构建前请读 `installer/README.md`。打包只取允许清单，不加入私有模板、报告、网页辅助进程。交付单个 MSI 即可，Git 仅同步构建脚本和说明。
+
 ## 已验证结果
 
 - Windows x64 通过原生自检。默认样图的网页算法与 OpenCV 在 748800 个像素上全部一致，另有形态学、WAV 和 FFT 测试。
@@ -33,4 +35,4 @@
 
 ## 同步约定
 
-Git 保存的是已提交并推送的项目文件。聊天记录、未提交修改、本机 SDK、dist 下的 EXE 和 HTML 成品都不会随 Git 同步。换电脑前确认 git status 干净，git rev-parse HEAD 与 git ls-remote origin refs/heads/main 的哈希一致。不要使用 git push --force。
+Git 保存的是已提交并推送的项目文件。聊天记录、未提交修改、本机 SDK、dist 下的 EXE、MSI 和 HTML 成品都不会随 Git 同步。换电脑前确认 git status 干净，git rev-parse HEAD 与 git ls-remote origin refs/heads/main 的哈希一致。不要使用 git push --force。

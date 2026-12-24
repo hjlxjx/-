@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="{B3D0A6B1-41FC-45AC-B4D0-B5B4F476AF3B}" UpgradeCode="{1F05A62F-E0E4-4996-95AC-A93B8ADE3B46}"
+           Name="VisionLab" Manufacturer="VisionLab" Version="0.2.1" Language="2052" Codepage="936">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" InstallPrivileges="limited"
+             SummaryCodepage="936" Description="VisionLab 工业算法工具箱 0.2.1" />
+    <MajorUpgrade DowngradeErrorMessage="已安装更新版本的 VisionLab。" Schedule="afterInstallInitialize" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Condition Message="请使用 64 位 Windows。">Installed OR VersionNT64</Condition>
+    <Icon Id="LabIcon.ico" SourceFile="build\msi-stage\icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="LabIcon.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/hjlxjx/-" />
+    <!-- Restore the path on repair/removal, including installations to another drive. -->
+    <Property Id="INSTALLFOLDER" Secure="yes">
+      <RegistrySearch Id="CurrentInstallFolder" Root="HKCU" Key="Software\VisionLab\Desktop"
+                      Name="InstallDir" Type="raw" Win64="yes" />
+    </Property>
+    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="LocalPrograms" Name="Programs">
+          <Directory Id="INSTALLFOLDER" Name="VisionLab">
+            <!-- PAYLOAD -->
+            <Component Id="AppLinks" Guid="{38124214-7CC1-4DDB-8DDD-96B3AC2A74CC}" Win64="yes">
+              <RegistryValue Root="HKCU" Key="Software\VisionLab\Desktop" Name="InstallDir" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+              <Shortcut Id="DeskLink" Directory="DesktopFolder" Name="VisionLab" Target="[INSTALLFOLDER]VisionLab.exe" WorkingDirectory="INSTALLFOLDER" Icon="LabIcon.ico" Description="工业算法工具箱" />
+              <Shortcut Id="StartLink" Directory="StartGroup" Name="VisionLab" Target="[INSTALLFOLDER]VisionLab.exe" WorkingDirectory="INSTALLFOLDER" Icon="LabIcon.ico" Description="工业算法工具箱" />
+              <Shortcut Id="HelpLink" Directory="StartGroup" Name="VisionLab 使用说明" Target="[INSTALLFOLDER]使用说明.txt" WorkingDirectory="INSTALLFOLDER" />
+              <RemoveFolder Id="Remove_StartGroup" Directory="StartGroup" On="uninstall" />
+              <RemoveFolder Id="Remove_INSTALLFOLDER" Directory="INSTALLFOLDER" On="uninstall" />
+              <RemoveFolder Id="Remove_LocalPrograms" Directory="LocalPrograms" On="uninstall" />
+              <RemoveFolder Id="Remove_D_platforms" Directory="D_platforms" On="uninstall" />
+              <RemoveFolder Id="Remove_D_styles" Directory="D_styles" On="uninstall" />
+              <RemoveFolder Id="Remove_D_iconengines" Directory="D_iconengines" On="uninstall" />
+              <RemoveFolder Id="Remove_D_imageformats" Directory="D_imageformats" On="uninstall" />
+              <RemoveFolder Id="Remove_D_licenses" Directory="D_licenses" On="uninstall" />
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+      <Directory Id="DesktopFolder" />
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="StartGroup" Name="VisionLab" />
+      </Directory>
+    </Directory>
+    <Feature Id="DesktopApp" Title="VisionLab" Level="1" Absent="disallow">
+      <ComponentRef Id="AppLinks" />
+      <!-- COMPONENTS -->
+    </Feature>
+    <UI>
+      <UIRef Id="WixUI_InstallDir" />
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="InstallDirDlg" Order="99">NOT Installed</Publish>
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="99">1</Publish>
+    </UI>
+  </Product>
+</Wix>

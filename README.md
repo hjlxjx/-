@@ -73,6 +73,10 @@ $env:OPENCV_ROOT = 'D:\opencv-4.7.0'
 
 OpenCV 根目录应包含 `include/opencv2/`、`lib/opencv_world470.lib` 和 `opencv_world470.dll`。如使用官方不同目录结构，请调整路径。桌面入口为 `dist/VisionLab/VisionLab.exe`，本机网页辅助程序为 `dist/VisionLab/VisionMatch.exe`。请保留文件夹内依赖，目标机需有兼容的 MSVC x64 运行库。个人测试用构建产物未提交到 Git。对外分发前请检查所用 Qt、OpenCV 和运行库的许可及随附文件。
 
+## Windows 安装包
+
+供其他人试用时只需发送 `dist/VisionLab-0.2.1-x64.msi`。在 Windows 10 或 11 x64 上双击安装，桌面和开始菜单都能启动。首次构建请先准备运行库、许可材料和 WiX，详见 [桌面安装包说明](installer/README.md)。
+
 ## 网页打包与测试
 
 离线单文件可在浏览器内独立计算。只要有静态文件服务器就能托管 web 目录。直接用 file 协议打开分散的源码文件可能会遇到本机文件读取或浏览器画布限制。开发测试建议用 Node.js 24，无需 npm 依赖。
