@@ -421,8 +421,30 @@ int main(int argc,char** argv){
             auto restored=win.matchMask();
             if(restored.empty()||restored.at<uchar>(220,216)||restored.at<uchar>(8,8)!=255
                ||win.model.pixelColor(216,220)!=originalTemplate.pixelColor(216,220))return 18;
+            // Batch with one known positive, a uniform negative, and a read error.
+            auto positive=dir.filePath("batch-hit.png"),negative=dir.filePath("batch-miss.png");
+            QImage blank(w.original.size(),QImage::Format_RGB888);blank.fill(QColor(64,64,64));
+            if(!w.original.save(positive)||!blank.save(negative))return 20;
+            win.openFiles({positive,negative,dir.filePath("absent-file.bmp")});
+            win.useTemplate(originalTemplate);
+            win.startBatch();
+            QElapsedTimer deadline;deadline.start();
+            while(win.batchActive&&deadline.elapsed()<30000){
+                win.batchWatcher.waitForFinished();app.processEvents();
+            }
+            if(win.batchActive||win.entries.size()!=3)return 21;
+            for(const auto& e:win.entries)if(!e.job)return 22;
+            if(win.entries[0].job->result.hits.empty()||!win.entries[1].job->result.hits.empty()
+                ||!win.entries[1].job->error.isEmpty()||win.entries[2].job->error.isEmpty())return 23;
+            win.strip->setCurrentRow(1);app.processEvents();
+            if(!win.report->toPlainText().isEmpty())return 24;
+            win.strip->setCurrentRow(0);app.processEvents();
+            if(win.report->toPlainText().isEmpty())return 25;
+            win.grab().save(dir.filePath("batch.png"));
+            win.angle->setValue(45);
+            if(win.entries[0].job||win.entries[1].job)return 26;
             QFile f(dir.filePath("test.txt"));f.open(QIODevice::WriteOnly);
-            QTextStream(&f)<<"PASS selected="<<count<<" peak="<<peak;
+            QTextStream(&f)<<"PASS batch=hit,miss,error selected="<<count<<" peak="<<peak;
         }
         return 0;
     }

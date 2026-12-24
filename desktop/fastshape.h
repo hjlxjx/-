@@ -222,8 +222,9 @@ inline Result searchShape(cv::Mat image,cv::Mat tile,const Options& opt){
     std::vector<cv::Mat> images{image},tiles{tile},masks{opt.mask};
     auto* cache=opt.prepared;
     if(cache&&(cache->levels.empty()||image.data!=cache->levels[0].data||image.size()!=cache->levels[0].size()))cache=nullptr;
+    const int limit=shapePyramidLimit(std::min(tile.cols,tile.rows),image.total(),opt.scaleRange);
     // An integer pyramid for the scan keeps the working set small.
-    while(std::min(tiles.back().cols,tiles.back().rows)>=(opt.scaleRange>.2&&image.total()<=4000000?28:24)&&
+    while(std::min(tiles.back().cols,tiles.back().rows)>=limit&&
           std::min(images.back().cols,images.back().rows)>=20){
         cv::Mat t,f;cv::pyrDown(tiles.back(),t);
         if(cache&&cache->levels.size()>images.size())f=cache->levels[images.size()];
@@ -263,6 +264,11 @@ inline Result searchShape(cv::Mat image,cv::Mat tile,const Options& opt){
         }
         const auto sparse=features(model,opt,level?64:112);
         const auto fitPoints=level?std::vector<Point>():features(model,opt,240);
+        // Untextured borders should not force every fine candidate to build
+        // gradients for a full circumscribed circle of background.
+        double modelRadius=0;
+        if(local)for(const std::vector<Point>* points:{static_cast<const std::vector<Point>*>(&full),&sparse,&fitPoints})for(const auto& pt:*points)
+            modelRadius=std::max(modelRadius,std::hypot(double(pt.x),double(pt.y)));
         List next;
         int maxN=level?cap:std::max(4,opt.count*2);
         List improved(beam.size());
@@ -279,7 +285,7 @@ inline Result searchShape(cv::Mat image,cv::Mat tile,const Options& opt){
                 cv::Rect region(0,0,img.cols,img.rows);
                 if(local){
                     // The radius covers a rotating window, refinement motion and the Sobel halo.
-                    int r=int(std::ceil(.5*std::hypot(t.cols,t.rows)*(candidate.s+ds+.05)))+16;
+                    int r=int(std::ceil(modelRadius*(candidate.s+ds+.05)))+16;
                     region &= cv::Rect(int(candidate.x)-r,int(candidate.y)-r,2*r+2,2*r+2);
                     if(region.width<12||region.height<12)continue;
                     candidate.x-=region.x;candidate.y-=region.y;

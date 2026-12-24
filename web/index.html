@@ -76,11 +76,11 @@
 </main>
 <dialog><div class="line"><h2 id="title"></h2><button class="square" id="close" data-i="close" title="关闭"></button></div><pre id="body"></pre><button id="copy" class="primary" data-i="code">复制代码</button></dialog>
 <dialog id="matchDialog">
- <div class="line"><h2 data-i="scan">模板匹配</h2><button class="square" id="closeMatch" data-i="close" title="关闭"></button></div>
+ <div id="matchTitle"><h2 data-i="scan">模板匹配</h2><span id="matchName"></span><span class="spacer"></span><small id="matchProgress" role="status"></small><button class="primary" id="batchNow" disabled>运行批量</button><button class="square" id="closeMatch" data-i="close" title="关闭"></button></div>
  <div id="matchBody">
   <div class="matchLeft">
-   <div class="line matchTools"><button id="openTarget">打开搜索图</button><button id="openTile">导入模板</button><button id="saveTile">保存模板</button><button id="saveHits">导出结果</button><span class="spacer"></span><button id="matchOne">1:1</button><button id="matchFit">适应窗口</button></div>
-   <input hidden type="file" id="targetFile" accept="image/png,image/jpeg,image/bmp,image/webp">
+   <div class="line matchTools"><button id="openTarget" title="可多选或拖入多张图片">打开搜索图（可多选）</button><button id="openTile">导入模板</button><button id="saveTile">保存模板</button><button id="saveHits">导出结果</button><span class="spacer"></span><button id="matchOne">1:1</button><button id="matchFit">适应窗口</button></div>
+   <input hidden type="file" id="targetFile" multiple accept="image/png,image/jpeg,image/bmp,image/webp">
    <input hidden type="file" id="tileFile" accept="image/png,image/jpeg,image/bmp,image/webp">
    <small id="matchHint">滚轮缩放 · 中键平移 · 左键框选 · 右键选橡皮擦 · 换图保留模板，顺时针为正</small>
    <div id="brushMenu" hidden><button id="enterBrush">橡皮擦 · 编辑模板</button></div>
@@ -94,8 +94,10 @@
    <small id="frameSize"></small>
    <div id="matchReadout"></div>
    <div id="matchStatus" role="status"></div>
+   <div id="matchQueue" aria-label="搜索图预览与匹配结果" hidden></div>
   </div>
   <div class="matchParams">
+   <small>模板预览</small>
    <canvas id="tile" title="点击编辑模板"></canvas><button id="editMask">橡皮擦 · 编辑模板</button>
    <label>匹配算法<select id="method"><option>形状 · 边缘方向</option><option>灰度 · ZNCC</option><option>像素 · 均方根差</option></select></label>
    <label>角度范围 ± °<input id="angle" type="number" min="0" max="180" value="30"></label>

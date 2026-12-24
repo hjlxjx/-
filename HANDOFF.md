@@ -1,6 +1,6 @@
 # VisionLab 接续开发
 
-仓库地址为 https://github.com/hjlxjx/-.git ，主分支为 `main`。当前版本 0.2。克隆时建议显式指定本地目录名 VisionLab。
+仓库地址为 https://github.com/hjlxjx/-.git ，主分支为 `main`。当前版本 0.2.1。克隆时建议显式指定本地目录名 VisionLab。
 
 ## 换电脑后可直接发给 Codex
 
@@ -16,6 +16,9 @@
 
 - 匹配入口在 web/app.js 和 desktop/matchwindow.h。两端支持滚轮缩放、原图 ROI、橡皮擦、透明 PNG、形状、灰度和像素匹配。desktop/matcher.h 和 fastshape.h 是原生算法，desktop/pipe.cpp 和 tests/native.mjs 为 127.0.0.1 网页提供同源本机加速。重启后用 node tests/serve.mjs 18767 打开本地预览。独立 HTML 走网页内核。
 - 复测时分开记录换图准备、算法计算和含传输及标绘的时间。记录模板大小、搜索图大小、旋转、尺度、极性和目标上限。查看 tests/results 下的三组报告，勿承诺所有分辨率都能达到 100 ms。
+
+- 多图批量模式对所有输入使用同一份模型，缩略图显示命中、未命中、异常。运行 node tests/batch.cjs 和 node tests/transport.mjs。桌面自检会额外生成 build/batch.png。重启旧预览服务后刷新网页，确保程序和网页都是同一版本。
+- 大模板保留至少约 20 像素短边的粗搜层，以减少有宽背景边缘的模板漏检。测时需区分图像准备、搜索、整批完成和网页实际点击到显示的耗时。
 
 ## 已验证结果
 

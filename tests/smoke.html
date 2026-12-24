@@ -76,7 +76,23 @@ document.querySelector('iframe').onload=async function(){
  assert(validate()&&tile.getContext('2d').getImageData(12,9,1,1).data[3]===0,'mask and transparency')
  $('editMask').click();$('resetBrush').click();$('cancelBrush').click()
  assert(validate(),'cancel brush')
- statusEl.textContent='PASS '+count+' pixels · zoom, pan, ROI 25 × 18, matching, eraser'
+ const toFile=(canvas,name)=>new Promise(resolve=>canvas.toBlob(data=>resolve(new w.File([data],name,{type:'image/png'}))))
+ const empty=d.createElement('canvas');empty.width=960;empty.height=780
+ const blank=empty.getContext('2d');blank.fillStyle='#222';blank.fillRect(0,0,960,780)
+ const good=await toFile($('original'),'part.png'),bad=new w.File(['invalid'],'bad.png',{type:'image/png'})
+ await w.setQueue([good,await toFile(empty,'empty.png'),bad])
+ w.setTile($('original'),84,70,432,440)
+ assert($('targetFile').multiple&&!$('batchNow').disabled,'multi select')
+ await $('batchNow').onclick()
+ const items=Array.from($('matchQueue').children)
+ assert(items.map(e=>e.dataset.state).join()==='hit,miss,error','batch states '+$('matchProgress').textContent)
+ assert(w.getComputedStyle(items[0]).borderTopColor==='rgb(40, 213, 134)'&&w.getComputedStyle(items[1]).borderTopColor==='rgb(255, 83, 97)','batch borders')
+ items[0].click()
+ for(let n=0;n<100&&!$('hitList').textContent;n++)await wait(20)
+ assert($('hitList').textContent&&$('tile').width===432,'inspect result')
+ $('angle').dispatchEvent(new w.Event('input'))
+ assert(items.every(e=>e.dataset.state==='pending'),'stale batch state')
+ statusEl.textContent='PASS '+count+' pixels · zoom, pan, ROI 25 × 18, matching, eraser, batch'
  }catch(e){statusEl.textContent='FAIL '+e}
 }
 </script></body></html>

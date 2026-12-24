@@ -542,3 +542,31 @@ function matchImages(image,tile,opt,cache=null){
  return {hits,outline}
 }
 if(typeof module!=='undefined')module.exports.matchImages=matchImages
+
+// Lossless loopback transport for sparse gray frames. A bitmap precedes
+// the literal 32-byte blocks. The last partial block always travels verbatim.
+function packSparseFrame(body){
+ const n=body.length-48
+ if(n<65536||body.byteOffset%4)return body
+ const blocks=Math.floor(n/32),words=new Uint32Array(body.buffer,body.byteOffset+48,blocks*8)
+ const bitmapBytes=Math.ceil(blocks/32)*4
+ let count=0
+ const flags=new Uint8Array(bitmapBytes)
+ for(let j=0,i=0;j<blocks;j++,i+=8){
+  if(words[i]|words[i+1]|words[i+2]|words[i+3]|words[i+4]|words[i+5]|words[i+6]|words[i+7]){
+   flags[j>>3]|=1<<(j&7);count++
+  }
+ }
+ if(count>blocks*.80)return body
+ const base=48+bitmapBytes
+ const packed=new Uint8Array(base+count*32+(n%32))
+ packed.set(body.subarray(0,48));packed.set(flags,48)
+ const out=new Uint32Array(packed.buffer,base,count*8)
+ let o=0
+ for(let j=0,i=0;j<blocks;j++,i+=8)if(flags[j>>3]&(1<<(j&7))){
+  for(let k=0;k<8;k++)out[o++]=words[i+k]
+ }
+ packed.set(body.subarray(48+blocks*32),base+count*32)
+ return packed
+}
+if(typeof module!=='undefined')module.exports.packSparseFrame=packSparseFrame

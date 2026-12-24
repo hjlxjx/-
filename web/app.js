@@ -82,6 +82,7 @@ $('files').onchange=e=>{importImages(e.target.files);e.target.value=''}
 document.ondragover=e=>e.preventDefault()
 document.ondrop=e=>{
  e.preventDefault()
+ if(matchDialog.open){setQueue(Array.from(e.dataTransfer.files));return}
  if(!$('vision').hidden)importImages(e.dataTransfer.files)
  else if(!$('audio').hidden)importWav(e.dataTransfer.files[0])
 }
@@ -338,8 +339,9 @@ let templateReady=false,worker=null,workerUrl='',startPoint=null,hasResult=false
 let busy=false,newImage=true,newTemplate=true
 // Only a same-origin loopback preview may use the local executable. A standalone
 // file or a remote static host always stays inside the browser worker.
+let sparseTransport=false
 const nativeReady=location.protocol==='http:'&&location.hostname==='127.0.0.1'?
- fetch('/native',{headers:{'X-VisionLab':'1'}}).then(r=>r.ok?r.json():null).then(v=>!!v?.ready).catch(()=>false):Promise.resolve(false)
+ fetch('/native',{headers:{'X-VisionLab':'1'}}).then(r=>r.ok?r.json():null).then(v=>{sparseTransport=!!v?.sparse;return !!v?.ready}).catch(()=>false):Promise.resolve(false)
 let staged=null,activeRequest=null,previewFrame=null
 // A camera's uncompressed 24-bit BMP can be converted in a single linear pass.
 async function stagePixels(img,file){
@@ -372,8 +374,10 @@ function prepareFrame(img,file){
   const start=performance.now(),body=await stagePixels(img,file),converted=performance.now()
   if(entry!==staged)return false
   new Int32Array(body.buffer,0,12).set([img.width,img.height])
-  const res=await fetch('/native',{method:'POST',headers:{'X-VisionLab':'1','Content-Type':'application/octet-stream'},
-    body,signal:entry.controller.signal})
+  const payload=sparseTransport?packSparseFrame(body):body
+  const headers={'X-VisionLab':'1','Content-Type':'application/octet-stream'}
+  if(payload!==body)headers['X-Gray-Format']='sparse32'
+  const res=await fetch('/native',{method:'POST',headers,body:payload,signal:entry.controller.signal})
   if(!res.ok)return false
   entry.receipt=(await res.json()).receipt
   entry.prepMs=performance.now()-start;entry.grayMs=converted-start
@@ -388,9 +392,13 @@ function showSize(){
  (staged?.receipt?'  ·  本机 C++ 已就绪，准备 '+Math.round(staged.prepMs)+' ms（灰度 '+Math.round(staged.grayMs)+' ms）':staged?.loading?'  ·  正在准备本机匹配…':'  ·  网页计算')
 }
 async function runNative(opt,signal){
+ let waitMs=0
  for(let i=0;i<2;i++){
-  const frame=staged?.img===source?staged:prepareFrame(source)
+  const waitStart=performance.now()
+  const frame=staged?.img===source?staged:prepareFrame(source,currentItem?.file)
   if(!await frame.pending||signal.aborted)return null
+  waitMs+=performance.now()-waitStart
+  reportMatch('正在匹配…')
   const {w,h,data,mask}=inputFrame(tile)
   const head=new Int32Array([0,0,w,h,mask?1:0,opt.mode,opt.angle,Math.round(opt.scaleRange*100),
    Math.round(opt.threshold*100),opt.count,opt.contrast,+opt.invert])
@@ -398,10 +406,10 @@ async function runNative(opt,signal){
   buf.set(new Uint8Array(head.buffer));buf.set(data,48);if(mask)buf.set(mask,48+data.length)
   const res=await fetch('/native',{method:'POST',headers:{'X-VisionLab':'1','Content-Type':'application/octet-stream','X-Frame':frame.receipt},
     body:buf,signal})
-  if(res.status===409&&i===0){prepareFrame(source,frame.file);continue}
+  if(res.status===409&&i===0){reportMatch('缓存已过期，重新准备图片…');prepareFrame(source,frame.file);continue}
   if(!res.ok)return null
   const result=await res.json()
-  result.native=true
+  result.native=true;result.waitMs=waitMs
   return result
  }
  return null
@@ -437,9 +445,9 @@ function setTile(img,x,y,width,height){
  tile.width=width;tile.height=height
  tile.getContext('2d').drawImage(img,x,y,width,height,0,0,width,height)
  if(img===source)selectionBox=[x,y,width,height]
- templateReady=true;newTemplate=true;takeModel();clearMatch();showSize()
+ templateReady=true;newTemplate=true;takeModel();invalidateBatch();clearMatch();showSize()
 }
-function setTarget(img,file){
+function setTarget(img,file,prepare=true){
  if(editing)finishBrush(false)
  previewFrame=null
  if(img.width*img.height>3000000){
@@ -449,7 +457,7 @@ function setTarget(img,file){
   previewFrame.height=Math.max(1,Math.round(img.height*factor))
   previewFrame.getContext('2d').drawImage(img,0,0,previewFrame.width,previewFrame.height)
  }
- source=img;prepareFrame(img,file);showSize();newImage=true;selectionBox=null;endDrag();matchZoom=1;shiftX=shiftY=0
+ source=img;if(prepare)prepareFrame(img,file);else{if(staged)staged.controller.abort();staged=null}showSize();newImage=true;selectionBox=null;endDrag();matchZoom=1;shiftX=shiftY=0
  clearMatch()
 }
 $('match').onclick=()=>{
@@ -458,15 +466,16 @@ $('match').onclick=()=>{
  if(!templateReady&&images[current].demo){setTile(source,84,70,432,440)}
 }
 $('closeMatch').onclick=()=>matchDialog.close()
-matchDialog.onclose=()=>{$('brushMenu').hidden=true;if(editing)finishBrush(false);if(staged)staged.controller.abort();staged=null;previewFrame=null;stopMatch(true);endDrag();source=null;lastResult=null}
+matchDialog.onclose=()=>{stopBatch();clearQueue();$('brushMenu').hidden=true;if(editing)finishBrush(false);if(staged)staged.controller.abort();staged=null;previewFrame=null;stopMatch(true);endDrag();source=null;lastResult=null}
 $('method').onchange=()=>{
  const i=$('method').selectedIndex
- $('contrast').disabled=i!==0;$('invert').disabled=i===2;$('minScore').value=[65,82,90][i];clearMatch()
+ $('contrast').disabled=i!==0;$('invert').disabled=i===2;$('minScore').value=[65,82,90][i];invalidateBatch();clearMatch()
 }
-all('.matchParams input').forEach(control=>control.oninput=clearMatch)
+all('.matchParams input').forEach(control=>control.oninput=()=>{invalidateBatch();clearMatch()})
 for(const [btn,id] of [['openTarget','targetFile'],['openTile','tileFile']]){
  $(btn).onclick=()=>$(id).click()
  $(id).onchange=e=>{
+  if(id==='targetFile'){const files=Array.from(e.target.files);e.target.value='';setQueue(files);return}
   const file=e.target.files[0];if(!file)return
   const img=new Image(),url=URL.createObjectURL(file);e.target.value=''
   img.onload=()=>{if(id==='tileFile')setTile(img,0,0,img.width,img.height);else setTarget(img,file);URL.revokeObjectURL(url)}
@@ -537,6 +546,7 @@ function takeModel(){
 }
 function openBrush(){
  $('brushMenu').hidden=true
+ if(batchRun||loadingFile)return
  if(!templateReady||editing)return reportMatch('请先框选或导入模板')
  endDrag();clearMatch()
  const layer=document.createElement('canvas')
@@ -564,13 +574,13 @@ function finishBrush(commit){
  const {mask}=editing
  if(commit){
   if(mask.indexOf(255)<0)return reportMatch('模板已全部擦除，请恢复部分区域')
-  modelMask=mask;newTemplate=true
+  modelMask=mask;newTemplate=true;invalidateBatch()
   const g=tile.getContext('2d'),data=originalTile.getContext('2d').getImageData(0,0,tile.width,tile.height)
   for(let i=0;i<mask.length;i++)data.data[4*i+3]=mask[i]
   g.putImageData(data,0,0)
  }
  ;({source,selectionBox,matchZoom,shiftX,shiftY}=editing)
- endDrag();editing=brushLast=brushPoint=null
+ endDrag();editing=brushLast=brushPoint=null;counts()
  matchDialog.classList.remove('brushing');$('eraseBar').hidden=true
  clearMatch();showSize()
 }
@@ -612,7 +622,7 @@ $('cancelBrush').onclick=()=>finishBrush(false)
 $('diameter').onchange=()=>{$('diameter').value=diameter();refreshMatch()}
 function brushMenu(e){
  e.preventDefault()
- if(editing||panMoved){panMoved=false;return}
+ if(batchRun||editing||panMoved){panMoved=false;return}
  const menu=$('brushMenu')
  menu.hidden=false
  menu.style.left=Math.max(0,Math.min(e.clientX,innerWidth-menu.offsetWidth-12))+'px'
@@ -648,7 +658,7 @@ function selection(e){
  return [Math.min(x,u),Math.min(y,v),Math.abs(x-u)+1,Math.abs(y-v)+1]
 }
 scene.onpointerdown=e=>{
- if(!source||dragId!==null||![0,1,2].includes(e.button))return
+ if(batchRun||loadingFile||!source||dragId!==null||![0,1,2].includes(e.button))return
  panMoved=false
  if(e.button===0&&editing){
   const p=imagePoint(e,false)
@@ -666,7 +676,7 @@ scene.onpointerdown=e=>{
  e.preventDefault()
 }
 scene.onpointermove=e=>{
- if(!source||dragId!==null&&dragId!==e.pointerId)return
+ if(batchRun||loadingFile||!source||dragId!==null&&dragId!==e.pointerId)return
  if(panStart){
   if(Math.abs(e.clientX-panStart[0]-shiftX)+Math.abs(e.clientY-panStart[1]-shiftY)>1)panMoved=true
   shiftX=e.clientX-panStart[0];shiftY=e.clientY-panStart[1];refreshMatch()
@@ -768,45 +778,219 @@ function paintMatches(canvas,result){
  })
  g.restore();return lines
 }
+// A batch item owns its File, a small preview, and the result, never a second
+// full-size sensor canvas. Switching thumbnails replays the saved overlay.
+let queue=[],currentItem=null,batchRun=null,selectionId=0,queueId=0,loadingFile=false
+const batchButton=$('batchNow'),tray=$('matchQueue')
+function drawThumb(item,img){
+ const c=item.thumb,g=c.getContext('2d'),k=Math.min(c.width/img.width,c.height/img.height)
+ const w=img.width*k,h=img.height*k
+ g.clearRect(0,0,c.width,c.height);g.drawImage(img,(c.width-w)/2,(c.height-h)/2,w,h)
+ item.drawn=true
+}
+function rowState(item,state,result=null,reason=''){
+ item.state=state;item.result=result;item.message=reason
+ const status={pending:'待匹配',reading:'读取中',running:'匹配中',error:'异常',hit:'匹配',miss:'未匹配'}[state]
+ item.button.dataset.state=state
+ item.badge.textContent=state==='hit'?'✓ '+result.hits.length+' 个':state==='miss'?'× 未匹配':status
+ item.button.title=item.file.name+' · '+status+(reason?' · '+reason:'')+(result?' · '+result.computeMs.toFixed(1)+' ms':'')
+ item.button.setAttribute('aria-label',item.button.title)
+}
+function counts(){
+ const count=s=>queue.filter(e=>e.state===s).length
+ const yes=count('hit'),no=count('miss'),err=count('error')
+ $('matchProgress').textContent=queue.length?(yes+no+err)+' / '+queue.length+'　匹配 '+yes+'　未匹配 '+no+(err?'　异常 '+err:''):''
+ batchButton.disabled=!batchRun&&(!queue.length||!templateReady||busy||loadingFile||editing!==null)
+}
+function invalidateBatch(){
+ for(const item of queue)if(item.result||item.state==='error')rowState(item,'pending')
+ counts()
+}
+async function fileImage(file){
+ const url=URL.createObjectURL(file),img=new Image()
+ try{
+  img.src=url
+  await img.decode()
+  if(!img.naturalWidth)throw Error()
+  return img
+ }catch{throw Error('无法读取 '+file.name)}
+ finally{URL.revokeObjectURL(url)}
+}
+function lockBatch(on){
+ for(const control of all('.matchParams button,.matchParams input,.matchParams select,#openTarget,#openTile,#saveTile,#saveHits')){
+  if(on){control.dataset.wasDisabled=control.disabled?'1':'0';control.disabled=true}
+  else if('wasDisabled' in control.dataset){control.disabled=control.dataset.wasDisabled==='1';delete control.dataset.wasDisabled}
+ }
+ for(const item of queue)item.button.disabled=on
+ batchButton.textContent=on?'停止批量':'运行批量'
+ matchDialog.classList.toggle('batching',on)
+ counts()
+}
+function focusItem(item){
+ currentItem=item
+ for(const row of queue)row.button.setAttribute('aria-pressed',String(item===row))
+ $('matchName').textContent=item?.file.name||''
+ if(item){
+  const x=item.button.offsetLeft
+  if(x<tray.scrollLeft)tray.scrollLeft=x
+  if(x+item.button.offsetWidth>tray.scrollLeft+tray.clientWidth)tray.scrollLeft=x+item.button.offsetWidth-tray.clientWidth
+ }
+}
+async function selectItem(item){
+ if(batchRun||editing)return
+ const version=++selectionId
+ stopMatch();loadingFile=true;counts()
+ try{
+  const img=await fileImage(item.file)
+  if(version!==selectionId)return
+  drawThumb(item,img);focusItem(item);setTarget(img,item.file,!item.result)
+  if(item.result)displayHits(item.result)
+  else if(item.state==='error')reportMatch(item.message)
+ }catch(err){
+  if(version!==selectionId)return
+  rowState(item,'error',null,err.message);reportMatch(err.message)
+ }finally{if(version===selectionId){loadingFile=false;counts()}}
+}
+function clearQueue(){
+ ++queueId;++selectionId;loadingFile=false
+ queue=[];tray.replaceChildren();tray.hidden=true;focusItem(null);counts()
+}
+async function setQueue(files){
+ if(!files.length||batchRun||editing)return
+ clearQueue()
+ const id=queueId
+ queue=files.map(file=>{
+  const button=document.createElement('button'),thumb=document.createElement('canvas')
+  const badge=document.createElement('span'),name=document.createElement('small')
+  thumb.width=172;thumb.height=88;name.textContent=file.name
+  button.type='button';button.append(thumb,badge,name);tray.append(button)
+  const item={button,thumb,badge,file}
+  rowState(item,'pending');button.onclick=()=>selectItem(item)
+  return item
+ })
+ tray.hidden=false
+ tray.scrollLeft=0;counts()
+ await selectItem(queue[0])
+ // Decode previews sequentially. Yield to the first full-resolution match.
+ for(const item of queue){
+  if(id!==queueId||batchRun)return
+  if(item.drawn||item.state==='error')continue
+  try{
+   const img=await fileImage(item.file)
+   if(id!==queueId||batchRun)return
+   drawThumb(item,img)
+  }catch(e){
+   if(id===queueId&&!batchRun)rowState(item,'error',null,e.message)
+  }
+  counts()
+ }
+}
+function stopBatch(){
+ if(!batchRun)return
+ batchRun.abort()
+ stopMatch()
+ if(staged?.loading){staged.controller.abort();staged=null}
+}
+batchButton.onclick=async()=>{
+ if(batchRun){stopBatch();return}
+ if(busy||editing||!templateReady||!queue.length||loadingFile)return
+ const options=matchOptions(),run=batchRun=new AbortController()
+ const start=performance.now()
+ invalidateBatch();lockBatch(true)
+ try{
+  for(const item of queue){
+   if(run.signal.aborted)break
+   rowState(item,'reading')
+   try{
+    if(currentItem!==item){
+     const img=await fileImage(item.file)
+     if(run.signal.aborted)break
+     drawThumb(item,img);focusItem(item);setTarget(img,item.file)
+    }
+    if(run.signal.aborted)break
+    rowState(item,'running')
+    const result=await searchCurrent(options)
+    if(run.signal.aborted)break
+    if(!result||result.error)throw Error(result?.error||'匹配中断')
+    rowState(item,result.hits.length?'hit':'miss',result)
+   }catch(err){
+    if(run.signal.aborted)break
+    rowState(item,'error',null,err.message)
+   }
+   counts()
+  }
+ }finally{
+  for(const item of queue)if(['reading','running'].includes(item.state))rowState(item,'pending')
+  batchRun=null;lockBatch(false)
+  if(matchDialog.open)reportMatch((run.signal.aborted?'已停止':'批量完成')+' · 总计 '+((performance.now()-start)/1000).toFixed(2)+' s · 点击缩略图查看结果')
+ }
+}
 function displayHits(result,start){
  lastResult=result
  const lines=paintMatches(scene,result)
  $('hitList').textContent=lines.join('\n')
- reportMatch('找到 '+lines.length+' 个目标   ·   '+(result.native?'本机 C++':'网页')+' 计算 '+result.computeMs.toFixed(1)+' ms   ·   含传输和标绘 '+(performance.now()-start).toFixed(1)+' ms');hasResult=true
+ if(start!=null)result.elapsed=performance.now()-start
+ const wait=result.waitMs>=1?' · 等待图片 '+Math.round(result.waitMs)+' ms':''
+ reportMatch('找到 '+lines.length+' 个目标 · '+(result.native?'本机 C++':'网页')+' 计算 '+result.computeMs.toFixed(1)+' ms'+wait+' · 总计 '+result.elapsed.toFixed(1)+' ms')
+ hasResult=true
 }
-$('matchNow').onclick=async()=>{
- if(editing)return
- if(busy){stopMatch();reportMatch('匹配已取消');return}
- if(!templateReady)return reportMatch('请先建立模板')
+function matchOptions(){
  const val=id=>{const el=$(id);el.value=Math.max(+el.min,Math.min(+el.max,Math.round(+el.value)));return +el.value}
- const opt={mode:$('method').selectedIndex,angle:val('angle'),scaleRange:val('scaleRange')/100,
-   threshold:val('minScore')/100,count:val('maxCount'),contrast:val('contrast'),invert:$('invert').checked}
- const start=performance.now()
- clearMatch();reportMatch('正在匹配…')
- busy=true;$('matchNow').lastChild.nodeValue='取消匹配'
- const controller=activeRequest=new AbortController()
- const result=await runNative(opt,controller.signal).catch(()=>null)
- if(controller.signal.aborted)return
- activeRequest=null
- if(result){
-  busy=false;stopMatch()
-  if(result.error)reportMatch(result.error)
-  else displayHits(result,start)
-  return
- }
- try{
+ return {mode:$('method').selectedIndex,angle:val('angle'),scaleRange:val('scaleRange')/100,
+  threshold:val('minScore')/100,count:val('maxCount'),contrast:val('contrast'),invert:$('invert').checked}
+}
+function runInBrowser(opt,signal){
+ return new Promise((resolve,reject)=>{
   startWorker()
   const req={opt},transfer=[]
   if(newImage){req.image=inputFrame(source);transfer.push(req.image.data.buffer)}
   if(newTemplate){req.model=inputFrame(tile);transfer.push(req.model.data.buffer)}
-  worker.onmessage=e=>{
-   busy=false;stopMatch()
-   const res=e.data
-   if(res.error)reportMatch(res.error)
-   else displayHits(res,start)
-  }
-  busy=true;$('matchNow').lastChild.nodeValue='取消匹配'
+  signal.addEventListener('abort',()=>resolve(null),{once:true})
+  worker.onerror=()=>reject(Error('匹配线程运行失败'))
+  worker.onmessage=e=>resolve(e.data)
   worker.postMessage(req,transfer)
   newImage=newTemplate=false
- }catch(e){stopMatch(true);reportMatch(e.message)}
+ })
 }
+async function searchCurrent(opt){
+ const start=performance.now()
+ clearMatch()
+ reportMatch(staged?.loading?'正在准备图片，完成后自动匹配…':'正在匹配…')
+ busy=true;counts();$('matchNow').lastChild.nodeValue='取消匹配'
+ const controller=activeRequest=new AbortController()
+ const signal=controller.signal
+ try{
+  let result=await runNative(opt,signal).catch(()=>null)
+  if(signal.aborted)return null
+  if(!result){
+   reportMatch('正在使用网页计算…')
+   result=await runInBrowser(opt,signal)
+  }
+  if(signal.aborted)return null
+  if(result.error)reportMatch(result.error)
+  else displayHits(result,start)
+  return result
+ }catch(e){
+  if(!signal.aborted){reportMatch(e.message);stopMatch(true)}
+  return {error:e.message}
+ }finally{
+  if(activeRequest===controller){activeRequest=null;busy=false;stopMatch()}
+  counts()
+ }
+}
+$('matchNow').onclick=async()=>{
+ if(editing||batchRun||loadingFile)return
+ if(busy){stopMatch();counts();reportMatch('匹配已取消');return}
+ if(!templateReady)return reportMatch('请先建立模板')
+ const item=currentItem,result=await searchCurrent(matchOptions())
+ if(item&&item===currentItem&&result){
+  rowState(item,result.error?'error':result.hits.length?'hit':'miss',result.error?null:result,result.error)
+  counts()
+ }
+}
+// Keep an active preview's frame alive while the operator is drawing. The
+// service still expires storage after the dialog closes or the page is hidden.
+setInterval(()=>{
+ if(matchDialog.open&&!document.hidden&&staged?.receipt&&!busy)
+  fetch('/native',{headers:{'X-VisionLab':'1'}}).catch(()=>{})
+},75000)

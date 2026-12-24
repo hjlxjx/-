@@ -30,6 +30,12 @@ struct Options {
     int blockStep=0; // Optional sensor-space tile size. Zero selects automatically.
     cv::Mat mask; // Model-space, CV_8UC1. Zero pixels never contribute to scores.
 };
+// Large ROIs can include wide untextured margins. Keep at least 20 pixels
+// across the short side at the coarsest level to preserve interior features.
+inline int shapePyramidLimit(int shortSide,size_t pixels,double scaleRange){
+    if(shortSide>=256)return 40;
+    return scaleRange>.2&&pixels<=4000000?28:24;
+}
 struct Pose {double x=0,y=0,a=0,s=1,score=-2;};
 struct Point {float x,y,u,v;};
 using List=std::vector<Pose>;
@@ -396,7 +402,7 @@ inline Result search(const cv::Mat& image,const cv::Mat& tile,Options opt){
         if(cv::countNonZero(opt.mask)<8)throw std::runtime_error("模板有效像素过少，请恢复部分区域");
     }
     int factor=1;
-    while(std::min(tile.cols,tile.rows)/factor>=(opt.mode?32:opt.scaleRange>.2&&image.total()<=4000000?28:24))factor*=2;
+    while(std::min(tile.cols,tile.rows)/factor>=(opt.mode?32:shapePyramidLimit(std::min(tile.cols,tile.rows),image.total(),opt.scaleRange)))factor*=2;
     const int step=opt.blockStep>0?opt.blockStep:opt.mode?std::clamp(factor*140,128,2048):std::clamp(factor*352,352,8192);
     // Avoid running the full candidate/refinement pipeline per tile if the
     // whole top layer fits the working set. The original image is never resized away.

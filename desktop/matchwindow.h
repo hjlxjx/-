@@ -10,7 +10,7 @@ struct MatchCanvas:QWidget {
     QPoint first{-1,-1};
     QRect selection;
     QPointF offset,grabPoint;
-    bool panning=false,panMoved=false;
+    bool panning=false,panMoved=false,canSelect=true;
     QPoint panStart;
     std::function<void(QPoint)> templateMenu;
     double zoom=1;
@@ -62,7 +62,7 @@ struct MatchCanvas:QWidget {
         if(e->button()==Qt::MiddleButton||e->button()==Qt::RightButton){
             panning=true;panMoved=false;panStart=e->pos();grabPoint=e->localPos();setCursor(Qt::ClosedHandCursor);return;
         }
-        if(e->button()!=Qt::LeftButton||!target().contains(e->localPos()))return;
+        if(!canSelect||e->button()!=Qt::LeftButton||!target().contains(e->localPos()))return;
         first=point(e->localPos());selection={};update();
     }
     void mouseMoveEvent(QMouseEvent* e)override{
@@ -227,7 +227,7 @@ struct MatchFrame {
         const size_t n=gray.total();
         if(o.mode!=0||n<=32000||std::min(gray.rows,gray.cols)<20)return false;
         const int shortSide=std::min(tile.rows,tile.cols);
-        const int minSide=o.scaleRange>.2&&n<=4000000?28:24;
+        const int minSide=vl::shapePyramidLimit(shortSide,n,o.scaleRange);
         if(shortSide<minSide)return false;
         // Mirrors the full-frame decision in vl::search.
         int factor=1;
@@ -238,6 +238,7 @@ struct MatchFrame {
     }
 };
 struct MatchJob {
+    QImage thumbnail;
     vl::Result result;
     QString error;
     std::weak_ptr<MatchFrame> frame;
@@ -258,12 +259,26 @@ struct MatchWindow:QDialog {
     QFutureWatcher<MatchJob> watcher;
     QWidget *controls=new QWidget;
     QPushButton* run=nullptr;
+    struct BatchEntry {
+        QString path;
+        QPixmap thumbnail;
+        std::shared_ptr<MatchJob> job;
+    };
+    QVector<BatchEntry> entries;
+    QListWidget* strip=new QListWidget;
+    QLabel* progress=new QLabel;
+    QPushButton *startAll=nullptr,*stopAll=nullptr,*openSearch=nullptr,*openTemplate=nullptr;
+    QFutureWatcher<MatchJob> batchWatcher;
+    bool batchActive=false,stopRequested=false;
+    int batchIndex=-1,thumbIndex=0;
+    QTimer thumbnails;
+    bool singleActive=false;
     explicit MatchWindow(QWidget* parent):QDialog(parent){
         setWindowTitle("VisionLab   /   模板匹配");resize(1130,770);
         auto root=new QHBoxLayout(this);auto col=new QVBoxLayout;root->addLayout(col,1);
         auto tools=new QHBoxLayout;col->addLayout(tools);
-        tools->addWidget(button("打开搜索图",[this]{choose(false);}));
-        tools->addWidget(button("导入模板",[this]{choose(true);}));
+        openSearch=button("打开搜索图 · 多选",[this]{choose(false);});tools->addWidget(openSearch);
+        openTemplate=button("导入模板",[this]{choose(true);});tools->addWidget(openTemplate);
         tools->addWidget(button("保存模板",[this]{save(templatePng(),"template.png");}));
         tools->addWidget(button("导出结果",[this]{exportResult();}));
         tools->addStretch();
@@ -271,6 +286,37 @@ struct MatchWindow:QDialog {
         tools->addWidget(button("适应窗口",[this]{canvas->reset();}));
         col->addWidget(new QLabel("滚轮缩放  ·  右键或中键平移  ·  左键框选模板  ·  切换搜索图保留模板，顺时针为正"));
         col->addWidget(canvas,1);col->addWidget(canvas->readout);col->addWidget(status);
+        auto queue=new QHBoxLayout;col->addLayout(queue);
+        startAll=button("批量匹配",[this]{startBatch();});
+        stopAll=button("停止",[this]{stopBatch();});
+        startAll->setEnabled(false);stopAll->setEnabled(false);
+        startAll->setToolTip("按列表顺序处理全部搜索图");
+        stopAll->setToolTip("完成当前图后停止，保留已完成结果");
+        queue->addWidget(startAll);queue->addWidget(stopAll);queue->addWidget(progress,1);
+        strip->setFlow(QListView::LeftToRight);strip->setViewMode(QListView::IconMode);
+        strip->setMovement(QListView::Static);strip->setWrapping(false);strip->setSpacing(3);
+        strip->setIconSize({80,54});strip->setGridSize({112,80});strip->setFixedHeight(108);
+        strip->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+        strip->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        strip->setStyleSheet("QListWidget{border:1px solid #304057;border-radius:4px;background:#101824} QListWidget::item:selected{background:#31465c;color:#fff} QListWidget::item{padding:2px;font-size:12px}");
+        strip->hide();col->addWidget(strip);
+        connect(strip,&QListWidget::currentRowChanged,this,[this](int row){selectFile(row);});
+        connect(&batchWatcher,&QFutureWatcher<MatchJob>::finished,this,[this]{completeBatchFrame();});
+        // Decode previews lazily, never retaining all full-resolution images in RAM.
+        thumbnails.setInterval(10);
+        connect(&thumbnails,&QTimer::timeout,this,[this]{
+            if(batchActive||singleActive)return;
+            if(thumbIndex>=entries.size()){thumbnails.stop();return;}
+            auto& e=entries[thumbIndex];
+            if(e.thumbnail.isNull()&&!e.job){
+                QImageReader reader(e.path);reader.setAutoTransform(true);
+                auto sz=reader.size();
+                if(sz.isValid())reader.setScaledSize(sz.scaled(80,54,Qt::KeepAspectRatio));
+                e.thumbnail=QPixmap::fromImage(reader.read().scaled(80,54,Qt::KeepAspectRatio,Qt::SmoothTransformation));
+                paintEntry(thumbIndex);
+            }
+            ++thumbIndex;
+        });
         auto side=new QVBoxLayout;root->addLayout(side);
         controls->setFixedWidth(310);side->addWidget(controls);
         auto form=new QFormLayout(controls);
@@ -304,8 +350,83 @@ struct MatchWindow:QDialog {
         connect(invert,&QCheckBox::toggled,this,[this]{clearResult();});
         connect(&watcher,&QFutureWatcher<MatchJob>::finished,this,[this]{finish(watcher.result());});
     }
-    void clearResult(){canvas->overlay={};canvas->update();report->clear();status->setText("等待匹配");}
+    void clearView(){
+        canvas->overlay={};canvas->update();report->clear();
+        status->setText("等待匹配");
+    }
+    void clearResult(){
+        clearView();
+        for(int i=0;i<entries.size();i++){
+            if(!entries[i].job)continue;
+            entries[i].job.reset();paintEntry(i);
+        }
+        progress->setText(entries.isEmpty()?"打开搜索图可多选":QString("共 %1 张   ·   点击缩略图可切换").arg(entries.size()));
+        startAll->setEnabled(!batchActive&&!singleActive&&!entries.isEmpty()&&!model.isNull());
+    }
+    void resetFiles(){
+        thumbnails.stop();thumbIndex=0;
+        QSignalBlocker silent(strip);
+        entries.clear();strip->clear();strip->hide();
+    }
+    void paintEntry(int i){
+        auto& e=entries[i];
+        QString name="待匹配";QColor color("#66788e");
+        if(batchActive&&batchIndex==i&&!e.job){name="匹配中";color=QColor("#56b3ff");}
+        if(e.job){
+            if(!e.job->error.isEmpty()){name="错误";color=QColor("#ffbc55");}
+            else if(e.job->result.hits.empty()){name="未命中";color=QColor("#ff6778");}
+            else{name=QString("命中 %1").arg(int(e.job->result.hits.size()));color=QColor("#45e7ae");}
+        }
+        QPixmap tile(80,54);tile.fill(QColor("#0a101a"));
+        QPainter p(&tile);
+        if(!e.thumbnail.isNull())p.drawPixmap((80-e.thumbnail.width())/2,(54-e.thumbnail.height())/2,e.thumbnail);
+        p.setPen(QPen(color,3));p.drawRect(1,1,77,51);p.end();
+        auto item=strip->item(i);
+        item->setIcon(QIcon(tile));item->setText(QString("%1  %2").arg(i+1).arg(name));
+        item->setToolTip(e.path+(e.job&&!e.job->error.isEmpty()?"\n"+e.job->error:QString()));
+        item->setForeground(color);
+    }
+    void openFiles(const QStringList& paths){
+        if(paths.isEmpty()||batchActive||singleActive)return;
+        resetFiles();entries.reserve(paths.size());
+        {
+            QSignalBlocker silent(strip);
+            for(const auto& path:paths){
+                BatchEntry e;e.path=path;
+                entries.push_back(e);
+                strip->addItem(new QListWidgetItem);
+                paintEntry(entries.size()-1);
+            }
+            strip->setCurrentRow(0);
+        }
+        strip->show();clearResult();selectFile(0);thumbnails.start();
+    }
+    static QImage readScene(const QString& path){
+        QImageReader reader(path);reader.setAutoTransform(true);
+        return reader.read().convertToFormat(QImage::Format_RGB888);
+    }
+    void selectFile(int row){
+        if(row<0||row>=entries.size())return;
+        auto& e=entries[row];
+        auto img=readScene(e.path);
+        clearView();cachedFrame.reset();
+        canvas->image=img;canvas->selection={};canvas->reset();canvas->readout->clear();
+        if(img.isNull()){
+            if(!e.job){e.job=std::make_shared<MatchJob>();e.job->error="搜索图读取失败";paintEntry(row);}
+            status->setText("搜索图读取失败");return;
+        }
+        canvas->describe();canvas->readout->setToolTip(e.path);
+        if(e.thumbnail.isNull()){
+            e.thumbnail=QPixmap::fromImage(img.scaled(80,54,Qt::KeepAspectRatio,Qt::SmoothTransformation));
+            paintEntry(row);
+        }
+        if(e.job)display(*e.job);
+        else status->setText(QString("%1 / %2   ·   %3").arg(row+1).arg(entries.size()).arg(QFileInfo(e.path).fileName()));
+    }
+
     void setImage(QImage img,bool demo=false){
+        if(batchActive||singleActive)return;
+        resetFiles();
         if(cachedFrame&&cachedFrame->key!=img.cacheKey())cachedFrame.reset();
         canvas->image=img;canvas->selection={};canvas->reset();clearResult();
         if(model.isNull()&&demo){
@@ -345,7 +466,7 @@ struct MatchWindow:QDialog {
         return rgba;
     }
     void editTemplate(){
-        if(model.isNull())return;
+        if(model.isNull()||batchActive||singleActive)return;
         EraserDialog editor(this,model,validMask);
         if(editor.exec()==QDialog::Accepted){validMask=editor.view->mask;updateTemplate();}
     }
@@ -355,6 +476,7 @@ struct MatchWindow:QDialog {
         return view.clone();
     }
     void choose(bool isTemplate){
+        if(!isTemplate){openFiles(QFileDialog::getOpenFileNames(this,"选择搜索图，可多选",{},"Images (*.png *.jpg *.jpeg *.bmp)"));return;}
         auto path=QFileDialog::getOpenFileName(this,"选择图片",{},"Images (*.png *.jpg *.jpeg *.bmp)");
         if(path.isEmpty())return;
         QImageReader reader(path);reader.setAutoTransform(true);
@@ -374,17 +496,88 @@ struct MatchWindow:QDialog {
         cv::cvtColor(cv::Mat(img.height(),img.width(),CV_8UC3,const_cast<uchar*>(img.constBits()),img.bytesPerLine()),out,cv::COLOR_RGB2GRAY);
         return out;
     }
-    void search(){
-        if(watcher.isRunning())return;
-        if(model.isNull()){status->setText("请先建立模板");return;}
+    vl::Options options(){
         vl::Options o;o.angle=angle->value();o.scaleRange=scale->value()/100.;o.count=maxCount->value();
         o.mask=matchMask();o.mode=mode->currentIndex();o.threshold=minScore->value()/100.;o.contrast=contrast->value();o.invert=invert->isChecked();
+        return o;
+    }
+    void search(){
+        if(watcher.isRunning()||singleActive||batchActive)return;
+        if(model.isNull()){status->setText("请先建立模板");return;}
+        if(canvas->image.isNull()){status->setText("搜索图读取失败");return;}
+        auto o=options();
         const QImage img=canvas->image,tile=model;
         if(!cachedFrame||cachedFrame->key!=img.cacheKey())
             cachedFrame=std::make_shared<MatchFrame>(img.cacheKey());
         auto frame=cachedFrame;
-        clearResult();setEnabled(false);status->setText("正在匹配…");
-        watcher.setFuture(QtConcurrent::run([img,tile,o,frame]{
+        clearView();singleActive=true;setEnabled(false);status->setText("正在匹配…");
+        watcher.setFuture(QtConcurrent::run([img,tile,o,frame]{return evaluate(img,tile,o,frame);}));
+    }
+    void setBatchState(bool active){
+        batchActive=active;
+        controls->setEnabled(!active);openSearch->setEnabled(!active);openTemplate->setEnabled(!active);
+        startAll->setEnabled(!active&&!entries.isEmpty()&&!model.isNull());stopAll->setEnabled(active);
+        canvas->canSelect=!active;
+    }
+    vl::Options batchOptions;
+    void startBatch(){
+        if(batchActive||singleActive||entries.isEmpty())return;
+        if(model.isNull()){status->setText("请先建立模板");return;}
+        batchOptions=options();clearResult();stopRequested=false;
+        batchIndex=0;setBatchState(true);nextBatchFrame();
+    }
+    void stopBatch(){
+        if(!batchActive)return;
+        stopRequested=true;stopAll->setEnabled(false);progress->setText("正在停止，等待当前图片处理完成…");
+    }
+    void reject() override {
+        if(batchActive){stopBatch();return;}
+        if(!singleActive)QDialog::reject();
+    }
+    void nextBatchFrame(){
+        const int index=batchIndex;
+        const auto path=entries[index].path;
+        const auto tile=model;const auto o=batchOptions;
+        progress->setText(QString("正在匹配 %1 / %2").arg(index+1).arg(entries.size()));
+        paintEntry(index);
+        batchWatcher.setFuture(QtConcurrent::run([path,tile,o]{
+            try{
+                QImage image=readScene(path);
+                if(image.isNull()){MatchJob job;job.error="搜索图读取失败";return job;}
+                auto frame=std::make_shared<MatchFrame>(image.cacheKey());
+                auto job=evaluate(image,tile,o,frame);
+                job.thumbnail=image.scaled(80,54,Qt::KeepAspectRatio,Qt::SmoothTransformation);
+                return job;
+            }catch(const std::exception& ex){
+                MatchJob job;job.error=QString::fromUtf8(ex.what());return job;
+            }
+        }));
+    }
+    void completeBatchFrame(){
+        if(!batchActive||batchIndex<0||batchIndex>=entries.size())return;
+        auto& e=entries[batchIndex];
+        e.job=std::make_shared<MatchJob>(batchWatcher.result());
+        if(!e.job->thumbnail.isNull()){
+            e.thumbnail=QPixmap::fromImage(e.job->thumbnail);
+            e.job->thumbnail={};
+        }
+        paintEntry(batchIndex);
+        if(batchIndex==strip->currentRow()){
+            clearView();display(*e.job);
+        }
+        ++batchIndex;
+        if(!stopRequested&&batchIndex<entries.size()){nextBatchFrame();return;}
+        int hit=0,miss=0,err=0;
+        for(int i=0;i<batchIndex;i++){
+            const auto& job=*entries[i].job;
+            if(!job.error.isEmpty())++err;else if(job.result.hits.empty())++miss;else ++hit;
+        }
+        setBatchState(false);
+        progress->setText(QString("%1  %2/%3   命中 %4   未命中 %5   错误 %6")
+            .arg(stopRequested?"已停止":"已完成").arg(batchIndex).arg(entries.size()).arg(hit).arg(miss).arg(err));
+        batchIndex=-1;
+    }
+    static MatchJob evaluate(const QImage& img,const QImage& tile,const vl::Options& o,const std::shared_ptr<MatchFrame>& frame){
             MatchJob job;job.frame=frame;
             QElapsedTimer timer;timer.start();
             try{
@@ -408,7 +601,6 @@ struct MatchWindow:QDialog {
             }
             catch(const std::exception& e){job.error=QString::fromUtf8(e.what());}
             job.ms=timer.elapsed();return job;
-        }));
     }
     void exportResult(){
         if(!canvas->overlay){status->setText("请先执行匹配");return;}
@@ -418,8 +610,13 @@ struct MatchWindow:QDialog {
         save(out,"found.png");
     }
     void finish(const MatchJob& job){
-        setEnabled(true);
+        singleActive=false;setEnabled(true);
         if(!cachedFrame||job.frame.lock()!=cachedFrame||cachedFrame->key!=canvas->image.cacheKey())return;
+        int row=strip->currentRow();
+        if(row>=0&&row<entries.size()){entries[row].job=std::make_shared<MatchJob>(job);paintEntry(row);}
+        display(job);
+    }
+    void display(const MatchJob& job){
         if(!job.error.isEmpty()){status->setText(job.error);return;}
         canvas->overlay=[this,result=job.result](QPainter& p,double weight){
         p.setRenderHint(QPainter::Antialiasing);
