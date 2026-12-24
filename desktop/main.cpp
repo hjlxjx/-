@@ -12,14 +12,57 @@ struct Viewer:QWidget{
         QSizeF s=QSizeF(img.size()).scaled(size(),Qt::KeepAspectRatio)*zoom;
         return {QPointF(width()-s.width(),height()-s.height())/2+offset,s};
     }
+    std::function<QString(int,int)> cellText;
+    double pitch() const {return img.isNull()?1.:rectImg().width()/img.width();}
+    void magnify(double factor,QPointF point){
+        if(img.isNull())return;
+        const double maxZoom=qMax(1.,128.*zoom/pitch());
+        double z=qBound(1.,zoom*factor,maxZoom);
+        QPointF focus=point-QPointF(width()*.5,height()*.5);
+        sync(z,focus-(focus-offset)*(z/zoom));
+    }
+    void pixelView(){
+        magnify(64./pitch(),QPointF(width()*.5,height()*.5));
+    }
     void paintEvent(QPaintEvent*) override{
-        QPainter p(this);p.fillRect(rect(),QColor("#0c1119"));
-        p.setRenderHint(QPainter::SmoothPixmapTransform,rectImg().width()<img.width());
-        p.drawImage(rectImg(),img);
+        QPainter painter(this);
+        painter.fillRect(rect(),QColor("#0c1119"));
+        if(img.isNull())return;
+        const QRectF target=rectImg();
+        const double s=pitch();
+        const auto origin=target.topLeft();
+        QRectF visible=target.intersected(rect());
+        if(visible.isEmpty())return;
+        if(s<10){
+            painter.setRenderHint(QPainter::SmoothPixmapTransform,s<1);
+            painter.drawImage(visible,img,QRectF((visible.topLeft()-origin)/s,visible.size()/s));
+            return;
+        }
+        // Keep Qt painting coordinates bounded even for very large images.
+        const int x0=qMax(0,int(std::floor(-origin.x()/s))),y0=qMax(0,int(std::floor(-origin.y()/s)));
+        const int x1=qMin(img.width(),int(std::ceil((width()-origin.x())/s)));
+        const int y1=qMin(img.height(),int(std::ceil((height()-origin.y())/s)));
+        QFont font("Consolas");font.setPixelSize(qBound(12,int(s*.21),18));
+        font.setBold(true);painter.setFont(font);
+        for(int y=y0;y<y1;y++)for(int x=x0;x<x1;x++){
+            int l=qRound(origin.x()+x*s),t=qRound(origin.y()+y*s);
+            QRect cell(l,t,qRound(origin.x()+(x+1)*s)-l,qRound(origin.y()+(y+1)*s)-t);
+            auto color=img.pixelColor(x,y);
+            bool light=qGray(color.rgb())>145;
+            painter.fillRect(cell,color);
+            QColor line=light?QColor(0,0,0,84):QColor(255,255,255,88);
+            painter.setPen(line);
+            painter.drawLine(cell.topLeft(),cell.topRight());
+            painter.drawLine(cell.topLeft(),cell.bottomLeft());
+            if(s>=52&&cellText){
+                painter.setPen(light?QColor("#101620"):QColor("#ffffff"));
+                painter.drawText(cell,Qt::AlignCenter,cellText(x,y));
+            }
+        }
     }
     void wheelEvent(QWheelEvent* e)override{
-        double z=qBound(1.,zoom*(e->angleDelta().y()>0?1.25:.8),16.);
-        sync(z,offset*z/zoom);
+        magnify(e->angleDelta().y()>0?1.4:1./1.4,e->posF());
+        pixel(e->pos(),false);
     }
     void mousePressEvent(QMouseEvent* e)override{
         anchor=e->pos();
@@ -72,7 +115,9 @@ QComboBox* choices(QStringList list){
 QSpinBox* number(int min,int max,int val){
     auto n=new QSpinBox;n->setRange(min,max);n->setValue(val);return n;
 }
+#include "matchwindow.h"
 struct Lab:QWidget{
+    MatchWindow* matching=nullptr;
     QTabWidget* tabs=new QTabWidget;
     Viewer *left=new Viewer,*right=new Viewer;
     QComboBox *files=new QComboBox,*space=choices({"HSV","RGB","灰度"}),*view=new QComboBox,
@@ -95,7 +140,7 @@ struct Lab:QWidget{
         auto top=new QHBoxLayout;
         auto logo=new QLabel("VisionLab");logo->setStyleSheet("font: bold 22px 'Segoe UI'; color:#4ce0c0");
         top->addWidget(logo);top->addWidget(new QLabel("   /   工业算法工具箱"));top->addStretch();
-        top->addWidget(new QLabel("●   本地处理     ·     v0.1"));
+        top->addWidget(new QLabel("●   本地处理     ·     v0.2"));
         root->addLayout(top);root->addWidget(tabs);
         auto panel=new QWidget;tabs->addTab(panel,"  视觉调试  ");
         auto layout=new QHBoxLayout(panel);
@@ -106,6 +151,11 @@ struct Lab:QWidget{
         for(int i=0;i<3;i++)files->addItem(QString("齿轮样图  0%1").arg(i+1),QString(":/sample%1.png").arg(i));
         files->setMinimumContentsLength(10);files->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
         bar->addWidget(files,1);
+        bar->addWidget(button("模板匹配",[this]{
+            if(!matching)matching=new MatchWindow(this);
+            matching->setImage(original,files->currentIndex()<3);matching->exec();
+        }));
+        bar->addWidget(button("像素读数",[this]{left->pixelView();}));
         bar->addWidget(button("适应窗口",[this]{left->sync(1,{});}));
         bar->addWidget(button("保存结果",[this]{
             auto f=QFileDialog::getSaveFileName(this,"导出当前预览","result.png","PNG (*.png)");
@@ -127,6 +177,16 @@ struct Lab:QWidget{
                     item->offset={qBound(-dx,offset.x(),dx),qBound(-dy,offset.y(),dy)};
                     item->update();
                 }
+            };
+            v->cellText=[this,v](int x,int y){
+                if(v==left){
+                    const uchar* data=src.ptr<uchar>(y)+x*src.channels();
+                    if(p.space==2)return QString::number(data[0]);
+                    return QString(p.space?"R %1\nG %2\nB %3":"H %1\nS %2\nV %3").arg(data[0]).arg(data[1]).arg(data[2]);
+                }
+                auto c=right->img.pixelColor(x,y);
+                if(c.red()==c.green()&&c.blue()==c.red())return QString::number(c.red());
+                return QString("R %1\nG %2\nB %3").arg(c.red()).arg(c.green()).arg(c.blue());
             };
             v->inspect=[this,v](QPoint pt,bool pick){
                 QColor c=original.pixelColor(pt);
@@ -189,7 +249,6 @@ struct Lab:QWidget{
     }
     void loadImage(){
         QImageReader decoder(files->currentData().toString());decoder.setAutoTransform(true);
-        if(qint64(decoder.size().width())*decoder.size().height()>32000000){info->setText("超过 3200 万像素，请选择较小的图片");return;}
         auto loaded=decoder.read().convertToFormat(QImage::Format_RGB888);
         if(loaded.isNull()){info->setText("加载失败，仍显示上一张图片");return;}
         original=loaded;
@@ -231,7 +290,7 @@ struct Lab:QWidget{
         for(int i=0;i<3;i++){p.lo[i]=nums[2*i]->value();p.hi[i]=nums[2*i+1]->value();}
         auto m=segment(src,p),dst=::render(rgb,src,m,p);
         right->img=QImage(dst.data,dst.cols,dst.rows,int(dst.step),QImage::Format_RGB888).copy();
-        right->update();
+        left->update();right->update();
         double fraction=cv::countNonZero(m)*100./m.total();
         stats->setText(QString("%1 × %2     |     选中 %3%     |     耗时 %4 ms").arg(rgb.cols).arg(rgb.rows).arg(fraction,0,'f',2).arg(timer.elapsed()));
     }
@@ -300,6 +359,68 @@ int main(int argc,char** argv){
             QDir dir(app.arguments().last());
             w.grab().save(dir.filePath("native.png"));
             w.right->img.save(dir.filePath("mask.png"));
+            w.left->pixelView();
+            if(std::abs(w.left->pitch()-64.)>.1||w.left->cellText(160,270)!="H 9\nS 237\nV 238"||w.right->cellText(160,270)!="255")return 7;
+            w.grab().save(dir.filePath("pixels.png"));
+            MatchWindow win(&w);win.setImage(w.original,true);win.show();app.processEvents();
+            win.search();win.watcher.waitForFinished();app.processEvents();
+            if(win.watcher.result().result.hits.empty())return 8;
+            win.grab().save(dir.filePath("match.png"));
+            win.search();win.watcher.waitForFinished();app.processEvents();
+            if(!win.watcher.result().reusedGray||!win.watcher.result().reusedPyramid)return 19;
+            auto c=win.canvas;
+            QPointF anchor(c->width()*.43,c->height()*.52);
+            QPoint before=c->point(anchor);
+            c->magnify(18./c->fitScale(),anchor);
+            if((before-c->point(anchor)).manhattanLength()>1)return 9;
+            auto drag=[c](QEvent::Type type,QPointF pos,Qt::MouseButton btn){
+                QMouseEvent ev(type,pos,btn,type==QEvent::MouseButtonRelease?Qt::NoButton:btn,Qt::NoModifier);
+                QApplication::sendEvent(c,&ev);
+            };
+            drag(QEvent::MouseButtonPress,anchor,Qt::RightButton);
+            drag(QEvent::MouseMove,anchor+QPointF(36,18),Qt::RightButton);
+            drag(QEvent::MouseButtonRelease,anchor+QPointF(36,18),Qt::RightButton);
+            auto pt=c->point(anchor);
+            if(pt!=before-QPoint(2,1))return 10;
+            drag(QEvent::MouseButtonPress,anchor+QPointF(18*15,18*13),Qt::LeftButton);
+            drag(QEvent::MouseButtonRelease,anchor,Qt::LeftButton);
+            if(c->selection!=QRect(pt,QSize(16,14))||win.model!=w.original.copy(c->selection))return 11;
+            win.grab().save(dir.filePath("roi.png"));
+            c->reset();
+            if(c->selection!=QRect(pt,QSize(16,14)))return 12;
+            // Exercise a zoomed brush drag, undo, cancel, preview and PNG round-trip.
+            const QImage originalTemplate=w.original.copy(84,70,432,440);
+            win.useTemplate(originalTemplate);
+            EraserDialog editor(&win,win.model,win.validMask);editor.show();app.processEvents();
+            auto v=editor.view;
+            editor.brush->setValue(32);
+            v->magnify(2.0,v->rect().center());
+            auto eraseStroke=[v]{
+                auto hit=[v](QEvent::Type type,QPointF pt){
+                    QMouseEvent e(type,pt,Qt::LeftButton,type==QEvent::MouseButtonRelease?Qt::NoButton:Qt::LeftButton,Qt::NoModifier);
+                    QApplication::sendEvent(v,&e);
+                };
+                auto origin=v->target().center();
+                hit(QEvent::MouseButtonPress,origin-QPointF(38,15));
+                hit(QEvent::MouseMove,origin+QPointF(10,5));
+                hit(QEvent::MouseButtonRelease,origin+QPointF(40,13));
+            };
+            eraseStroke();
+            if(v->mask.constScanLine(220)[216]||!win.matchMask().empty())return 13;
+            editor.undoButton->click();
+            if(cv::countNonZero(maskView(v->mask))!=432*440)return 14;
+            eraseStroke();editor.grab().save(dir.filePath("eraser.png"));
+            editor.reject();
+            if(!win.matchMask().empty()||win.model!=originalTemplate)return 15;
+            win.validMask=v->mask;win.updateTemplate();
+            auto path=dir.filePath("masked-template.png");
+            if(!win.templatePng().save(path,"PNG"))return 16;
+            QImage saved(path);
+            if(saved.isNull()||saved.pixelColor(216,220).alpha()!=0||saved.pixelColor(8,8).alpha()!=255)return 17;
+            win.useTemplate(saved);
+            auto restored=win.matchMask();
+            if(restored.empty()||restored.at<uchar>(220,216)||restored.at<uchar>(8,8)!=255
+               ||win.model.pixelColor(216,220)!=originalTemplate.pixelColor(216,220))return 18;
             QFile f(dir.filePath("test.txt"));f.open(QIODevice::WriteOnly);
             QTextStream(&f)<<"PASS selected="<<count<<" peak="<<peak;
         }

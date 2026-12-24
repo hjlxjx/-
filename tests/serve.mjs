@@ -1,9 +1,11 @@
+import {native} from './native.mjs'
 // Loopback preview. Only serve files belonging to this app.
 import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 const routes=new Map(['web/index.html','web/style.css','web/core.js','web/app.js','web/icon.ico','web/sample0.png','web/sample1.png','web/sample2.png','tests/smoke.html','build/smoke.html','dist/VisionLab.html'].map(f=>['/'+f,f]))
 const port=Number(process.argv[2]||8765)
 const server=createServer(async(req,res)=>{
+ if(req.url==='/native')return native(req,res,port)
  const path=routes.get(req.url==='/'?'/web/index.html':req.url)
  if(req.url==='/'){res.writeHead(302,{Location:'/web/index.html'});res.end();return}
  if(!path||req.method!=='GET'){res.writeHead(404);res.end();return}

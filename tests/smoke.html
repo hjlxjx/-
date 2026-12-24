@@ -1,5 +1,5 @@
 <!doctype html><html><head><meta charset="utf-8"><title>VisionLab smoke</title></head>
-<body><output id="status">PENDING</output><iframe id="app" width="1350" height="800" src="../web/index.html"></iframe>
+<body><output id="status">PENDING</output><iframe style="display:block" id="app" width="1350" height="800" src="../web/index.html"></iframe>
 <script>
 const statusEl=document.querySelector('#status')
 window.onerror=m=>statusEl.textContent='ERROR '+m
@@ -11,9 +11,17 @@ document.querySelector('iframe').onload=async function(){
  for(let i=0;i<60&&!$('original').width;i++)await wait(50)
  await wait(350)
  w.processImage()
+ // A bottom-up, 24-bit BMP with two bytes of row padding.
+ const bytes=new Uint8Array(70),hdr=new DataView(bytes.buffer)
+ bytes.set([66,77]);hdr.setUint32(10,54,true);hdr.setUint32(14,40,true)
+ hdr.setInt32(18,2,true);hdr.setInt32(22,2,true);hdr.setUint16(26,1,true);hdr.setUint16(28,24,true)
+ bytes.set([255,0,0,0,0,0,0,0,0,0,255,0,255,0,0,0],54)
+ const bytesOut=await w.stagePixels({width:2,height:2},new w.File([bytes],'camera.bmp'))
+ assert(bytesOut.slice(48).join()==='76,150,29,0','BMP row stride and luma')
  const pixels=$('result').getContext('2d').getImageData(0,0,960,780).data
  let count=0;for(let j=0;j<pixels.length;j+=4)count+=pixels[j]/255
  assert(count===165803,'HSV count '+count)
+ $('pixelView').click();assert(!d.querySelector('.pixelgrid').hidden&&w.cellValues(160,270,0).join(',')==='H 9,S 237,V 238'&&w.cellValues(160,270,1)[0]==='255','pixel values');$('fit').click()
  $('op').selectedIndex=4;w.processImage();$('code').click()
  assert($('body').textContent.includes('MORPH_CLOSE'),'code');$('close').click()
  for(const b of d.querySelectorAll('#spaces button')){b.click();w.processImage()}
@@ -22,7 +30,53 @@ document.querySelector('iframe').onload=async function(){
  buttons[1].click();assert($('summary').textContent.includes('1000.00 Hz'),'fft')
  assert(buttons.length===2&&d.querySelectorAll('main').length===2,'two workspaces')
  buttons[0].click();$('reset').click();w.processImage()
- statusEl.textContent='PASS '+count+' pixels'
+ $('match').click()
+ assert($('tile').width===432,'template capture')
+ const scene=$('scene'),rect=scene.getBoundingClientRect()
+ const event=(x,y,button=0)=>({clientX:scene.getBoundingClientRect().left+x,clientY:scene.getBoundingClientRect().top+y,pointerId:9,button,bubbles:true,cancelable:true})
+ const anchor=event(Math.round(rect.left+rect.width*.45)-rect.left,Math.round(rect.top+rect.height*.48)-rect.top),p=w.imagePoint(anchor)
+ for(let i=0;i<11;i++)scene.dispatchEvent(new w.WheelEvent('wheel',{...anchor,deltaY:-120}))
+ const q=w.imagePoint(anchor),k=w.matchView().k
+ assert(k>10&&p.every((v,i)=>v===q[i]),'zoom anchor '+p+' '+q+' '+k)
+ $('matchOne').click();assert(Math.abs(w.matchView().k-1)<.001,'one to one')
+ $('matchFit').click();assert($('tile').width===432,'retain template')
+ $('matchNow').click()
+ // Headless browsers may advance virtual timers while workers are still executing.
+ // Exercise the synchronous reference on exactly the same inputs, then compare.
+ const ref=w.matchImages(w.inputFrame($('original')),w.inputFrame($('tile')),{mode:0,angle:30,scaleRange:0,threshold:.65,count:1,contrast:18,invert:false})
+ assert(ref.hits.length===1 && Math.hypot(ref.hits[0].x-299.5,ref.hits[0].y-289.5)<.2,'reference')
+ for(let tick=0;tick<120&&!$('hitList').textContent&&$('matchStatus').textContent.includes('正在');tick++){
+  await fetch('../web/icon.ico',{cache:'no-store'}).catch(()=>{})
+  await wait(25)
+ }
+ const hit=$('hitList').textContent.trim().split(/\s+/)
+ assert(Math.hypot(+hit[1]-299.5,+hit[3]-289.5)<.2,'matching '+$('matchStatus').textContent+' '+$('hitList').textContent)
+ for(let i=0;i<11;i++)scene.dispatchEvent(new w.WheelEvent('wheel',{...anchor,deltaY:-120}))
+ const move=(name,pt)=>scene.dispatchEvent(new w.PointerEvent(name,pt))
+ const dest={...anchor,button:2,clientX:anchor.clientX+47,clientY:anchor.clientY+32}
+ move('pointerdown',{...anchor,button:2});move('pointermove',dest);move('pointerup',dest)
+ assert(w.imagePoint(dest).join()==p.join(),'pan mapping')
+ const view=w.matchView(),x=p[0]-18,y=p[1]-12
+ const pt=(a,b)=>event(view.left+(a+.5)*view.k,view.top+(b+.5)*view.k)
+ move('pointerdown',pt(x+24,y+17));move('pointermove',pt(x,y));move('pointerup',pt(x,y))
+ const tile=$('tile'),pixelsAt=(c,x,y)=>c.getContext('2d').getImageData(x,y,25,18).data
+ assert(tile.width===25&&tile.height===18,'ROI size '+tile.width+' '+tile.height)
+ const expected=pixelsAt($('original'),x,y)
+ assert(pixelsAt(tile,0,0).every((v,i)=>v===expected[i]),'ROI bytes')
+ assert($('matchReadout').textContent.includes('ROI   X '+x+'   Y '+y),'ROI coordinates')
+ scene.dispatchEvent(new w.MouseEvent('contextmenu',anchor))
+ assert(!$('brushMenu').hidden,'context menu')
+ $('enterBrush').click()
+ const brush=w.matchView(),mid=event(brush.w/2,brush.h/2)
+ const paint=()=>{move('pointerdown',mid);move('pointerup',mid)}
+ const validate=()=>w.inputFrame(tile).mask?.includes(0)
+ paint();$('undoBrush').click();$('doneBrush').click()
+ assert(!validate(),'undo brush')
+ $('editMask').click();paint();$('doneBrush').click()
+ assert(validate()&&tile.getContext('2d').getImageData(12,9,1,1).data[3]===0,'mask and transparency')
+ $('editMask').click();$('resetBrush').click();$('cancelBrush').click()
+ assert(validate(),'cancel brush')
+ statusEl.textContent='PASS '+count+' pixels · zoom, pan, ROI 25 × 18, matching, eraser'
  }catch(e){statusEl.textContent='FAIL '+e}
 }
 </script></body></html>

@@ -1,0 +1,16 @@
+seed=1779651 OpenCV=4.7.0-dev threads=8 angle=+/-180 scale=0.50..1.50 invert=1 maxHits=4 minScore=0.65 contrast=18
+Search from grayscale images. Includes pyramid/model creation inside vl::search. No I/O, synthesis, rendering or scoring. Percentiles use nearest rank. One-to-one true positive requires <=2 px, <=3 deg and <=5 scale pp. Errors cover TPs only.
+warmup 640 195.519 ms
+warmup 640 61.6054 ms
+640x480 frames=48 TP=186 FP=0 FN=6 recall=96.875% precision=100.000% invertedTP=91/96 complete=42 exceptions=0 <=100ms=48
+time_ms P50=46.396 P95=78.851 max=90.065
+error_px P50=0.022 P95=0.074 max=0.151
+error_deg P50=0.029 P95=0.119 max=0.333
+error_scale_pp P50=0.068 P95=0.302 max=0.464
+warmup 1280 187.958 ms
+warmup 1280 52.105 ms
+1280x720 frames=48 TP=186 FP=0 FN=6 recall=96.875% precision=100.000% invertedTP=91/96 complete=43 exceptions=0 <=100ms=47
+time_ms P50=51.609 P95=80.512 max=102.190
+error_px P50=0.018 P95=0.069 max=0.094
+error_deg P50=0.015 P95=0.077 max=1.987
+error_scale_pp P50=0.030 P95=0.174 max=0.436

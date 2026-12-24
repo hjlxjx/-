@@ -8,6 +8,8 @@ call "%VS_ROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
 set "PATH=%QT_ROOT%\bin;%OPENCV_ROOT%;%PATH%"
 if not exist build mkdir build
 if not exist dist\VisionLab mkdir dist\VisionLab
+cl /nologo /EHsc /O2 /fp:fast /DNDEBUG /std:c++17 /utf-8 /I "%OPENCV_ROOT%\include" desktop\pipe.cpp "%OPENCV_ROOT%\lib\opencv_world470.lib" /Fo:build\pipe.obj /Fe:build\VisionMatch.exe || exit /b 1
+copy /y build\VisionMatch.exe dist\VisionLab\ >nul || exit /b 1
 cd build
 qmake ..\desktop\VisionLab.pro -spec win32-msvc "CONFIG+=release" || exit /b 1
 nmake /NOLOGO release || exit /b 1
